@@ -20,8 +20,285 @@ use std::time::Instant;
 #[derive(Debug, Clone)]
 pub enum AudioCommand {
     LoadWav { path: String },
+    StreamWav { path: String },
     NoteOn { note: u8, velocity: u8 },
     NoteOff { note: u8 },
+}
+
+/// Buffer circular para streaming de áudio.
+/// Usado para reprodução de samples longos sem carregar tudo na RAM.
+pub struct CircularBuffer {
+    buffer: Vec<Sample>,
+    read_pos: usize,
+    write_pos: usize,
+    capacity: usize,
+    eof: bool,
+}
+
+impl CircularBuffer {
+    pub fn new(capacity: usize) -> Self {
+        Self {
+            buffer: vec![0.0; capacity],
+            read_pos: 0,
+            write_pos: 0,
+            capacity,
+            eof: false,
+        }
+    }
+
+    pub fn write(&mut self, data: &[Sample]) -> usize {
+        let mut written = 0;
+        for &sample in data {
+            let next_write = (self.write_pos + 1) % self.capacity;
+            if next_write == self.read_pos {
+                break;
+            }
+            self.buffer[self.write_pos] = sample;
+            self.write_pos = next_write;
+            written += 1;
+        }
+        written
+    }
+
+    pub fn read(&mut self, data: &mut [Sample]) -> usize {
+        let mut read = 0;
+        for i in 0..data.len() {
+            if self.read_pos == self.write_pos && !self.eof {
+                break;
+            }
+            if self.read_pos == self.write_pos && self.eof {
+                break;
+            }
+            data[i] = self.buffer[self.read_pos];
+            self.read_pos = (self.read_pos + 1) % self.capacity;
+            read += 1;
+        }
+        read
+    }
+
+    pub fn set_eof(&mut self) {
+        self.eof = true;
+    }
+
+    pub fn available(&self) -> usize {
+        if self.write_pos >= self.read_pos {
+            self.write_pos - self.read_pos
+        } else {
+            self.capacity - self.read_pos + self.write_pos
+        }
+    }
+
+    pub fn is_empty(&self) -> bool {
+        self.read_pos == self.write_pos && !self.eof
+    }
+
+    pub fn is_eof(&self) -> bool {
+        self.eof && self.read_pos == self.write_pos
+    }
+}
+
+/// Leitor de streaming para samples longos.
+pub struct StreamingReader {
+    reader: UniversalReader,
+    buffer: CircularBuffer,
+    eof: bool,
+}
+
+impl StreamingReader {
+    pub fn open(path: &str, buffer_size: usize) -> CoreResult<Self> {
+        let reader = UniversalReader::open(path)?;
+        let channels = reader.channels() as usize;
+
+        let buf_cap = buffer_size.max(4096);
+
+        Ok(Self {
+            reader,
+            buffer: CircularBuffer::new(buf_cap),
+            eof: false,
+        })
+    }
+
+    pub fn fill_buffer(&mut self) -> CoreResult<usize> {
+        if self.eof {
+            return Ok(0);
+        }
+
+        let mut chunk = vec![0.0f32; 4096];
+        let read = self.reader.read_pcm_frames(&mut chunk)?;
+
+        if read == 0 {
+            self.buffer.set_eof();
+            self.eof = true;
+            return Ok(0);
+        }
+
+        let channels = self.reader.channels() as usize;
+        let written = self.buffer.write(&chunk[..read * channels]);
+        Ok(written)
+    }
+
+    pub fn is_eof(&self) -> bool {
+        self.eof && self.buffer.is_eof()
+    }
+
+    pub fn buffer_available(&self) -> usize {
+        self.buffer.available()
+    }
+}
+
+/// Modo de reprodução de uma voz.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub enum VoicePlayMode {
+    Memory,
+    Stream,
+}
+
+/// Uma voz de sample (instância de reprodução).
+pub struct Voice {
+    pub state: VoiceState,
+    pub play_mode: VoicePlayMode,
+    pub sample_rate: f32,
+    pub position: f32,
+    pub sample_data: Option<SampleData>,
+    pub channel_offset: usize,
+    pub gain: Sample,
+    pub adsr: nexus_dsp_engine::AdsrEnvelope,
+    pub loop_enabled: bool,
+    pub loop_start: u64,
+    pub loop_end: u64,
+    pub stream_position: u64,
+    pub stream_reader_id: Option<usize>,
+}
+
+impl Voice {
+    pub fn new(sample_rate: u32) -> Self {
+        Self {
+            state: VoiceState::Idle,
+            play_mode: VoicePlayMode::Memory,
+            sample_rate: sample_rate as f32,
+            position: 0.0,
+            sample_data: None,
+            channel_offset: 0,
+            gain: 1.0,
+            adsr: nexus_dsp_engine::AdsrEnvelope::new(),
+            loop_enabled: false,
+            loop_start: 0,
+            loop_end: 0,
+            stream_position: 0,
+            stream_reader_id: None,
+        }
+    }
+
+    pub fn start_memory(&mut self, sample_data: SampleData, note: u8, velocity: u8) {
+        self.sample_data = Some(sample_data);
+        self.position = 0.0;
+        self.state = VoiceState::Attack;
+        self.gain = velocity as Sample / 127.0;
+        self.adsr.note_on();
+        self.play_mode = VoicePlayMode::Memory;
+    }
+
+    pub fn start_stream(&mut self, stream_reader_id: usize, note: u8, velocity: u8) {
+        self.stream_reader_id = Some(stream_reader_id);
+        self.stream_position = 0;
+        self.state = VoiceState::Attack;
+        self.gain = velocity as Sample / 127.0;
+        self.adsr.note_on();
+        self.play_mode = VoicePlayMode::Stream;
+    }
+
+    pub fn stop(&mut self) {
+        self.adsr.note_off();
+    }
+
+    pub fn is_idle(&self) -> bool {
+        self.state == VoiceState::Idle || self.state == VoiceState::Finished
+    }
+
+    fn process_frame(&mut self, stream_readers: &mut HashMap<usize, StreamingReader>) -> Sample {
+        if self.state == VoiceState::Idle || self.state == VoiceState::Finished {
+            return 0.0;
+        }
+
+        match self.play_mode {
+            VoicePlayMode::Memory => self.process_memory_frame(),
+            VoicePlayMode::Stream => self.process_stream_frame(stream_readers),
+        }
+    }
+
+    fn process_memory_frame(&mut self) -> Sample {
+        let data = match &self.sample_data {
+            Some(d) => d,
+            None => return 0.0,
+        };
+
+        let pos = self.position as usize;
+        if pos >= data.frames.len() {
+            if self.loop_enabled && data.total_frames > 0 {
+                self.position = self.loop_start as f32;
+            } else {
+                self.state = VoiceState::Finished;
+                return 0.0;
+            }
+        }
+
+        let pos_floor = self.position as usize;
+        let frac = self.position - pos_floor as f32;
+
+        let sample = if pos_floor + 1 < data.frames.len() {
+            let s0 = data.frames[pos_floor];
+            let s1 = data.frames[pos_floor + 1];
+            s0 + (s1 - s0) * frac
+        } else {
+            data.frames[pos_floor.min(data.frames.len() - 1)]
+        };
+
+        self.position += 1.0;
+
+        let env = self.adsr.process(self.sample_rate);
+        let env_value = if self.adsr.is_finished() {
+            self.state = VoiceState::Finished;
+            0.0
+        } else {
+            env
+        };
+
+        sample * self.gain * env_value
+    }
+
+    fn process_stream_frame(&mut self, stream_readers: &mut HashMap<usize, StreamingReader>) -> Sample {
+        let stream_id = match self.stream_reader_id {
+            Some(id) => id,
+            None => return 0.0,
+        };
+
+        let reader = match stream_readers.get_mut(&stream_id) {
+            Some(r) => r,
+            None => return 0.0,
+        };
+
+        let mut out = [0.0f32; 1];
+        let read = reader.buffer.read(&mut out);
+
+        if read == 0 {
+            if reader.is_eof() {
+                self.state = VoiceState::Finished;
+            }
+            return 0.0;
+        }
+
+        self.stream_position += 1;
+
+        let env = self.adsr.process(self.sample_rate);
+        let env_value = if self.adsr.is_finished() {
+            self.state = VoiceState::Finished;
+            0.0
+        } else {
+            env
+        };
+
+        out[0] * self.gain * env_value
+    }
 }
 
 /// Orçamento de memória para um instrumento (em bytes).
