@@ -1,0 +1,10 @@
+# nexus-library-manager - Indexação SQLite, scan de pastas, biblioteca
+
+[package]
+name = "nexus-library-manager"
+description = "Library management and indexing for NEXUS Sampler"
+
+[dependencies]
+nexus-core = { workspace = true }
+rusqlite = { workspace = true }
+

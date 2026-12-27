@@ -1,0 +1,11 @@
+# nexus-effects-engine - EQ, compressor, reverb, delay, etc.
+
+[package]
+name = "nexus-effects-engine"
+description = "Effects engine for NEXUS Sampler"
+
+[dependencies]
+nexus-core = { workspace = true }
+nexus-dsp-engine = { workspace = true }
+fundsp = { workspace = true }
+

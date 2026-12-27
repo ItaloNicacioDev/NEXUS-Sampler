@@ -1,0 +1,10 @@
+# nexus-audio-engine - Motor de áudio puro, agnóstico de backend
+
+[package]
+name = "nexus-audio-engine"
+description = "Pure audio engine for NEXUS Sampler (backend-agnostic)"
+
+[dependencies]
+nexus-core = { workspace = true }
+atomic-float = { workspace = true }
+

@@ -1,0 +1,11 @@
+# nexus-format-readers - Parsers de formatos via traits padronizados
+
+[package]
+name = "nexus-format-readers"
+description = "Standardized format readers for NEXUS Sampler"
+
+[dependencies]
+nexus-core = { workspace = true }
+hound = { workspace = true }
+symphonia = { workspace = true }
+

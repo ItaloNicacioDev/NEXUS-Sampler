@@ -27,7 +27,23 @@ authors = ["NEXUS Sampler Project"]
 license = "MIT OR Apache-2.0"
 
 [workspace.dependencies]
-# Core
+# Core (internal crates)
+nexus-core = { path = "crates/nexus-core" }
+nexus-audio-engine = { path = "crates/nexus-audio-engine" }
+nexus-sample-engine = { path = "crates/nexus-sample-engine" }
+nexus-format-readers = { path = "crates/nexus-format-readers" }
+nexus-kontakt-compat = { path = "crates/nexus-kontakt-compat" }
+nexus-library-manager = { path = "crates/nexus-library-manager" }
+nexus-midi-engine = { path = "crates/nexus-midi-engine" }
+nexus-dsp-engine = { path = "crates/nexus-dsp-engine" }
+nexus-effects-engine = { path = "crates/nexus-effects-engine" }
+nexus-routing-engine = { path = "crates/nexus-routing-engine" }
+nexus-desktop-app = { path = "crates/nexus-desktop-app" }
+nexus-vst3-plugin = { path = "crates/nexus-vst3-plugin" }
+nexus-settings = { path = "crates/nexus-settings" }
+nexus-diagnostics = { path = "crates/nexus-diagnostics" }
+
+# External core
 serde = { version = "1", features = ["derive"] }
 serde_json = "1"
 thiserror = "1"
@@ -39,11 +55,11 @@ cpal = "0.15"
 
 # Audio decoding
 hound = "3"
-symphonia = { version = "0.7", default-features = false, features = ["codec-wav", "codec-aiff", "codec-flac"] }
+symphonia = { version = "0.6", default-features = false, features = ["codec-wav", "codec-aiff", "codec-flac"] }
 
 # DSP
 fundsp = "0.23"
-dasp = "0.5"
+dasp = "0.11"
 
 # MIDI
 midir = "0.8"
@@ -56,15 +72,15 @@ egui = "0.29"
 eframe = "0.29"
 
 # Plugin
-nih-plug = { version = "0.6", features = ["egui"] }
-nih-plug-egui = "0.6"
+nih-plug-core = { package = "nih_plug_core", version = "0.1", features = ["egui"] }
+nih-plug-egui = { package = "nih_plug_egui", version = "0.1" }
 
 # Kontakt NCW (comunidade, futuro)
 ncw = "0.1"
 
 # Concurrency / lock-free
 crossbeam-channel = "0.5"
-atomic-float = "0.3"
+atomic-float = { package = "atomic_float", version = "1" }
 
 # Testing
 # Will be added per crate as needed

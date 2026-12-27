@@ -1,0 +1,11 @@
+# nexus-sample-engine - Vozes, streaming, cache, gerenciamento de memória
+
+[package]
+name = "nexus-sample-engine"
+description = "Sample voices, streaming, cache and memory management for NEXUS Sampler"
+
+[dependencies]
+nexus-core = { workspace = true }
+nexus-audio-engine = { workspace = true }
+crossbeam-channel = { workspace = true }
+

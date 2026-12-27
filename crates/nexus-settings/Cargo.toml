@@ -1,0 +1,11 @@
+# nexus-settings - Persistência de configurações
+
+[package]
+name = "nexus-settings"
+description = "Settings persistence for NEXUS Sampler"
+
+[dependencies]
+nexus-core = { workspace = true }
+serde = { workspace = true, features = ["derive"] }
+serde_json = { workspace = true }
+

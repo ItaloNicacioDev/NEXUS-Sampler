@@ -1,0 +1,10 @@
+# nexus-routing-engine - Roteamento de áudio por instrumento/saída
+
+[package]
+name = "nexus-routing-engine"
+description = "Audio routing engine for NEXUS Sampler"
+
+[dependencies]
+nexus-core = { workspace = true }
+nexus-audio-engine = { workspace = true }
+

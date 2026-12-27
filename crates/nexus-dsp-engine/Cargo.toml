@@ -1,0 +1,11 @@
+# nexus-dsp-engine - Filtros, envelopes ADSR, LFOs, interpolação
+
+[package]
+name = "nexus-dsp-engine"
+description = "DSP engine for NEXUS Sampler"
+
+[dependencies]
+nexus-core = { workspace = true }
+fundsp = { workspace = true }
+dasp = { workspace = true }
+

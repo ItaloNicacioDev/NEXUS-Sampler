@@ -1,0 +1,10 @@
+# nexus-diagnostics - Profiling, health checks, testes de estabilidade
+
+[package]
+name = "nexus-diagnostics"
+description = "Diagnostics and profiling for NEXUS Sampler"
+
+[dependencies]
+nexus-core = { workspace = true }
+tracing = { workspace = true }
+
