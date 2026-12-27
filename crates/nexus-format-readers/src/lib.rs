@@ -2,6 +2,9 @@
 //!
 //! This crate implements the `SampleReader` and `InstrumentReader` traits
 //! defined in `nexus-core` for WAV, AIFF, FLAC, SFZ, SF2 and other formats.
+//!
+//! Audio decoding uses Symphonia as the primary decoder (WAV, AIFF, FLAC)
+//! with hound as a fallback for simple PCM WAV files.
 
 #![warn(missing_docs)]
 
@@ -10,23 +13,40 @@ use nexus_core::{CoreResult, InstrumentDefinition, Sample, SampleMetadata};
 use std::io::{Cursor, Read, Seek};
 use std::path::Path;
 
-/// WAV sample reader using Symphonia (with hound fallback).
-pub struct WavReader {
-    path: String,
+use symphonia::core::codecs::DecoderOptions;
+use symphonia::core::formats::FormatOptions;
+use symphonia::core::io::MediaSourceStream;
+use symphonia::core::meta::MetadataOptions;
+use symphonia::core::probe::Hint;
+use symphonia::default::get_protected;
+
+/// Result of opening an audio file, containing decoded PCM data and metadata.
+struct DecodedAudio {
     sample_rate: u32,
     channels: u16,
     total_frames: u64,
     bit_depth: Option<u16>,
-    data_cursor: Cursor<Vec<u8>>,
+    samples: Vec<Sample>, // Interleaved f32
 }
 
-impl WavReader {
+/// WAV/AIFF/FLAC sample reader using Symphonia (with hound fallback for WAV).
+pub struct UniversalReader {
+    path: String,
+    data_cursor: Cursor<Vec<u8>>,
+    sample_rate: u32,
+    channels: u16,
+    total_frames: u64,
+    bit_depth: Option<u16>,
+}
+
+impl UniversalReader {
+    /// Open any supported audio file (WAV, AIFF, FLAC).
     pub fn open(path: &str) -> CoreResult<Self> {
         if !Path::new(path).exists() {
             return Err(nexus_core::CoreError::SampleNotFound(path.to_string()));
         }
 
-        // Try hound first for simple PCM WAV
+        // Try hound first for simple PCM WAV (fastest path)
         if let Ok(mut reader) = hound::WavReader::open(path) {
             let spec = reader.spec();
             let sample_rate = spec.sample_rate;
@@ -38,7 +58,6 @@ impl WavReader {
                 _ => None,
             };
 
-            // Read all samples into memory (for now; streaming comes later)
             let mut samples: Vec<f32> = Vec::new();
             match spec.sample_format {
                 hound::SampleFormat::Int => {
@@ -60,29 +79,173 @@ impl WavReader {
             let frames_per_channel = samples.len() / channels as usize;
             let total_frames = frames_per_channel as u64;
 
+            let sample_bytes: Vec<u8> = samples
+                .iter()
+                .flat_map(|s| s.to_le_bytes())
+                .collect();
+
             return Ok(Self {
                 path: path.to_string(),
+                data_cursor: Cursor::new(sample_bytes),
                 sample_rate,
                 channels,
                 total_frames,
                 bit_depth,
-                data_cursor: Cursor::new(
-                    samples
-                        .iter()
-                        .flat_map(|s| s.to_le_bytes())
-                        .collect::<Vec<u8>>(),
-                ),
             });
         }
 
-        // Fallback: try symphonia
-        Err(nexus_core::CoreError::UnsupportedFormat(
-            "WAV: hound failed and symphonia not yet integrated".to_string(),
-        ))
+        // Fallback: use Symphonia for WAV, AIFF, FLAC and other formats
+        Self::open_with_symphonia(path)
+    }
+
+    /// Open using Symphonia decoder.
+    fn open_with_symphonia(path: &str) -> CoreResult<Self> {
+        // Open the file as a media source
+        let file = std::fs::File::open(path).map_err(|e| {
+            nexus_core::CoreError::IoError(format!("Failed to open {}: {}", path, e))
+        })?;
+
+        let media_source = MediaSourceStream::new(Box::new(file));
+
+        // Create a hint for the format
+        let mut hint = Hint::new();
+        if let Some(ext) = Path::new(path).extension() {
+            if let Some(ext_str) = ext.to_str() {
+                hint.with_extension(ext_str);
+            }
+        }
+
+        // Probe the format
+        let probed = get_protected()
+            .format(
+                &Hint::new(),
+                media_source,
+                &FormatOptions::default(),
+                &MetadataOptions::default(),
+            )
+            .map_err(|e| {
+                nexus_core::CoreError::FormatRead(format!(
+                    "Symphonia probe failed for {}: {}",
+                    path, e
+                ))
+            })?;
+
+        let mut format = probed.format;
+        let track_id = format
+            .tracks()
+            .iter()
+            .find(|t| t.codec_params.codec != symphonia::core::codecs::CODEC_TYPE_NULL)
+            .map(|t| t.id)
+            .ok_or_else(|| {
+                nexus_core::CoreError::FormatRead("No audio track found".to_string())
+            })?;
+
+        let mut decoder = symphonia::default::get_codecs()
+            .make(
+                format.tracks()[track_id as usize]
+                    .codec_params
+                    .clone(),
+                &DecoderOptions::default(),
+            )
+            .map_err(|e| {
+                nexus_core::CoreError::FormatRead(format!(
+                    "Symphonia decoder creation failed: {}",
+                    e
+                ))
+            })?;
+
+        let codec_params = format.tracks()[track_id as usize]
+            .codec_params
+            .clone();
+
+        let sample_rate = codec_params.sample_rate.ok_or_else(|| {
+            nexus_core::CoreError::FormatRead("No sample rate found".to_string())
+        })? as u32;
+
+        let channels = codec_params.channels.ok_or_else(|| {
+            nexus_core::CoreError::FormatRead("No channel count found".to_string())
+        })? as u16;
+
+        let bit_depth = codec_params.bits_per_sample.map(|b| b as u16);
+
+        // Decode all packets into PCM
+        let mut samples: Vec<Sample> = Vec::new();
+        let mut packet = match format.next_packet() {
+            Ok(p) => p,
+            Err(e) => {
+                return Err(nexus_core::CoreError::FormatRead(format!(
+                    "Symphonia read packet failed: {}",
+                    e
+                )))
+            }
+        };
+
+        loop {
+            // Consume any new metadata that has been read since the last packet.
+            while !format.metadata().is_empty() {
+                format.pop_metadata();
+            }
+
+            if packet.track_id() != track_id {
+                match format.next_packet() {
+                    Ok(p) => packet = p,
+                    Err(_) => break,
+                }
+                continue;
+            }
+
+            // Decode the packet into samples
+            match decoder.decode(&packet) {
+                Ok(decoded) => {
+                    let frames = decoded.frames();
+                    let chs = decoded.channels() as usize;
+
+                    // Symphonia returns interleaved samples as f32
+                    for frame in 0..frames {
+                        for ch in 0..chs {
+                            if let Some(s) = decoded.chan(ch).get(frame) {
+                                samples.push(*s);
+                            }
+                        }
+                    }
+                }
+                Err(symphonia::core::errors::Error::DecodeError) => {
+                    // End of stream or undecodable packet
+                    break;
+                }
+                Err(e) => {
+                    return Err(nexus_core::CoreError::FormatRead(format!(
+                        "Symphonia decode failed: {}",
+                        e
+                    )))
+                }
+            }
+
+            match format.next_packet() {
+                Ok(p) => packet = p,
+                Err(_) => break,
+            }
+        }
+
+        let total_frames = (samples.len() / channels as usize) as u64;
+
+        let sample_bytes: Vec<u8> = samples
+            .iter()
+            .flat_map(|s| s.to_le_bytes())
+            .collect();
+
+        Ok(Self {
+            path: path.to_string(),
+            data_cursor: Cursor::new(sample_bytes),
+            sample_rate,
+            channels,
+            total_frames,
+            bit_depth,
+        })
     }
 }
 
-impl nexus_core::SampleReader for WavReader {
+impl nexus_core::SampleReader for UniversalReader {
     fn read_metadata(&mut self) -> CoreResult<SampleMetadata> {
         Ok(SampleMetadata {
             sample_rate: self.sample_rate,
@@ -205,11 +368,11 @@ mod tests {
     }
 
     #[test]
-    fn wav_reader_opens_test_file() {
+    fn universal_reader_opens_test_wav() {
         let path = "/tmp/nexus_test.wav";
         create_test_wav(path);
 
-        let mut reader = WavReader::open(path).unwrap();
+        let mut reader = UniversalReader::open(path).unwrap();
         let metadata = reader.read_metadata().unwrap();
         assert_eq!(metadata.sample_rate, 44100);
         assert_eq!(metadata.channels, 2);
