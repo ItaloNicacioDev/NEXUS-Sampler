@@ -8,7 +8,7 @@
 
 use crossbeam_channel::{Receiver, Sender};
 use nexus_core::{CoreResult, MidiMessage, Sample};
-use nexus_format_readers::WavReader;
+use nexus_format_readers::UniversalReader;
 use nexus_core::SampleReader;
 use std::collections::HashMap;
 use std::path::PathBuf;
@@ -316,7 +316,7 @@ impl SampleEngine {
         }
 
         // Read the file
-        let mut reader = WavReader::open(path)?;
+        let mut reader = UniversalReader::open(path)?;
         let metadata = reader.read_metadata()?;
         let total_frames = metadata.total_frames as usize;
         let channels = metadata.channels as usize;
