@@ -1,0 +1,13 @@
+# nexus-core - Tipos compartilhados, traits padronizados e erros
+
+[package]
+name = "nexus-core"
+description = "Core types, standardized traits, and error definitions for NEXUS Sampler"
+
+[dependencies]
+serde = { workspace = true, features = ["derive"] }
+thiserror = { workspace = true }
+tracing = { workspace = true }
+atomic-float = { workspace = true }
+
+# Placeholder: lib.rs contains types and traits shared across all crates
