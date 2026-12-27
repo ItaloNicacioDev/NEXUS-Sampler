@@ -63,11 +63,12 @@ impl CircularBuffer {
     pub fn read(&mut self, data: &mut [Sample]) -> usize {
         let mut read = 0;
         for i in 0..data.len() {
-            if self.read_pos == self.write_pos && !self.eof {
-                break;
-            }
-            if self.read_pos == self.write_pos && self.eof {
-                break;
+            if self.read_pos == self.write_pos {
+                if self.eof {
+                    break;
+                } else {
+                    break;
+                }
             }
             data[i] = self.buffer[self.read_pos];
             self.read_pos = (self.read_pos + 1) % self.capacity;
@@ -107,7 +108,6 @@ pub struct StreamingReader {
 impl StreamingReader {
     pub fn open(path: &str, buffer_size: usize) -> CoreResult<Self> {
         let reader = UniversalReader::open(path)?;
-        let channels = reader.channels() as usize;
 
         let buf_cap = buffer_size.max(4096);
 
@@ -146,11 +146,56 @@ impl StreamingReader {
     }
 }
 
+/// Orçamento de memória para um instrumento (em bytes).
+#[derive(Debug, Clone, Copy)]
+pub struct MemoryBudget {
+    pub max_ram_bytes: u64,
+    pub preload_percent: f32, // 0.0 - 1.0
+}
+
+impl Default for MemoryBudget {
+    fn default() -> Self {
+        Self {
+            max_ram_bytes: 512 * 1024 * 1024, // 512 MB
+            preload_percent: 0.3,              // 30% pré-carregado
+        }
+    }
+}
+
+/// Estatísticas de uso de memória.
+#[derive(Debug, Default)]
+pub struct MemoryStats {
+    pub ram_used_bytes: AtomicU64,
+    pub streamed_bytes: AtomicU64,
+    pub cache_hits: AtomicU64,
+    pub cache_misses: AtomicU64,
+}
+
+/// Estado de uma voz de áudio.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub enum VoiceState {
+    Idle,
+    Attack,
+    Decay,
+    Sustain,
+    Release,
+    Finished,
+}
+
 /// Modo de reprodução de uma voz.
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub enum VoicePlayMode {
     Memory,
     Stream,
+}
+
+/// Uma amostra carregada na memória (RAM).
+#[derive(Clone)]
+pub struct SampleData {
+    pub sample_rate: u32,
+    pub channels: u16,
+    pub frames: Vec<Sample>, // Interleaved f32
+    pub total_frames: u64,
 }
 
 /// Uma voz de sample (instância de reprodução).
@@ -215,6 +260,7 @@ impl Voice {
         self.state == VoiceState::Idle || self.state == VoiceState::Finished
     }
 
+    /// Process one frame using streaming readers.
     fn process_frame(&mut self, stream_readers: &mut HashMap<usize, StreamingReader>) -> Sample {
         if self.state == VoiceState::Idle || self.state == VoiceState::Finished {
             return 0.0;
@@ -301,49 +347,71 @@ impl Voice {
     }
 }
 
-/// Orçamento de memória para um instrumento (em bytes).
-#[derive(Debug, Clone, Copy)]
-pub struct MemoryBudget {
-    pub max_ram_bytes: u64,
-    pub preload_percent: f32, // 0.0 - 1.0
+/// Pool de vozes pré-alocado.
+pub struct VoicePool {
+    voices: Vec<Voice>,
+    max_voices: usize,
 }
 
-impl Default for MemoryBudget {
-    fn default() -> Self {
+impl VoicePool {
+    pub fn new(max_voices: usize, sample_rate: u32) -> Self {
+        let voices = (0..max_voices).map(|_| Voice::new(sample_rate)).collect();
         Self {
-            max_ram_bytes: 512 * 1024 * 1024, // 512 MB
-            preload_percent: 0.3,              // 30% pré-carregado
+            voices,
+            max_voices,
         }
     }
-}
 
-/// Estatísticas de uso de memória.
-#[derive(Debug, Default)]
-pub struct MemoryStats {
-    pub ram_used_bytes: AtomicU64,
-    pub streamed_bytes: AtomicU64,
-    pub cache_hits: AtomicU64,
-    pub cache_misses: AtomicU64,
-}
+    pub fn alloc_memory(&mut self, sample_data: SampleData, note: u8, velocity: u8) -> Option<usize> {
+        for (i, voice) in self.voices.iter_mut().enumerate() {
+            if voice.is_idle() {
+                voice.start_memory(sample_data, note, velocity);
+                return Some(i);
+            }
+        }
+        None
+    }
 
-/// Estado de uma voz de áudio.
-#[derive(Debug, Clone, Copy, PartialEq, Eq)]
-pub enum VoiceState {
-    Idle,
-    Attack,
-    Decay,
-    Sustain,
-    Release,
-    Finished,
-}
+    pub fn alloc_stream(&mut self, stream_reader_id: usize, note: u8, velocity: u8) -> Option<usize> {
+        for (i, voice) in self.voices.iter_mut().enumerate() {
+            if voice.is_idle() {
+                voice.start_stream(stream_reader_id, note, velocity);
+                return Some(i);
+            }
+        }
+        None
+    }
 
-/// Uma amostra carregada na memória (RAM).
-#[derive(Clone)]
-pub struct SampleData {
-    pub sample_rate: u32,
-    pub channels: u16,
-    pub frames: Vec<Sample>, // Interleaved f32
-    pub total_frames: u64,
+    pub fn release(&mut self, index: usize) {
+        if index < self.voices.len() {
+            self.voices[index].stop();
+        }
+    }
+
+    pub fn process_all(&mut self, output: &mut [Sample], stream_readers: &mut HashMap<usize, StreamingReader>) {
+        // Fill with silence first
+        for s in output.iter_mut() {
+            *s = 0.0;
+        }
+
+        // Mix all active voices
+        for voice in self.voices.iter_mut() {
+            if !voice.is_idle() {
+                for i in 0..output.len() {
+                    let frame = voice.process_frame(stream_readers);
+                    output[i] += frame;
+                }
+            }
+        }
+    }
+
+    pub fn active_count(&self) -> usize {
+        self.voices.iter().filter(|v| !v.is_idle()).count()
+    }
+
+    pub fn max_voices(&self) -> usize {
+        self.max_voices
+    }
 }
 
 /// Entrada do cache LRU.
@@ -355,7 +423,7 @@ struct CacheEntry {
 /// Cache LRU simples para samples em RAM.
 struct SampleCache {
     entries: HashMap<PathBuf, CacheEntry>,
-    order: Vec<PathBuf>, // LRU order (front = least recently used)
+    order: Vec<PathBuf>,
     max_entries: usize,
 }
 
@@ -368,15 +436,14 @@ impl SampleCache {
         }
     }
 
-    fn get(&mut self, path: &PathBuf) -> Option<&SampleData> {
+    fn get(&mut self, path: &PathBuf) -> Option<SampleData> {
         if let Some(entry) = self.entries.get_mut(path) {
             entry.last_access = Instant::now();
-            // Move to end of order (most recently used)
             if let Some(pos) = self.order.iter().position(|p| p == path) {
                 let p = self.order.remove(pos);
                 self.order.push(p);
             }
-            Some(&entry.data)
+            Some(entry.data.clone())
         } else {
             None
         }
@@ -384,7 +451,6 @@ impl SampleCache {
 
     fn insert(&mut self, path: PathBuf, data: SampleData) {
         if self.entries.len() >= self.max_entries {
-            // Evict least recently used
             if let Some(lru_path) = self.order.first().cloned() {
                 self.order.remove(0);
                 self.entries.remove(&lru_path);
@@ -405,161 +471,6 @@ impl SampleCache {
     }
 }
 
-/// Uma voz de sample (instância de reprodução).
-pub struct Voice {
-    pub state: VoiceState,
-    pub sample_rate: f32,
-    pub position: f32, // Position in frames (can be fractional for interpolation)
-    pub sample_data: Option<SampleData>,
-    pub channel_offset: usize, // 0 for left, 1 for right (for stereo)
-    pub gain: Sample,
-    pub adsr: nexus_dsp_engine::AdsrEnvelope,
-    pub loop_enabled: bool,
-    pub loop_start: u64,
-    pub loop_end: u64,
-}
-
-impl Voice {
-    pub fn new(sample_rate: u32) -> Self {
-        Self {
-            state: VoiceState::Idle,
-            sample_rate: sample_rate as f32,
-            position: 0.0,
-            sample_data: None,
-            channel_offset: 0,
-            gain: 1.0,
-            adsr: nexus_dsp_engine::AdsrEnvelope::new(),
-            loop_enabled: false,
-            loop_start: 0,
-            loop_end: 0,
-        }
-    }
-
-    pub fn start(&mut self, sample_data: SampleData, note: u8, velocity: u8) {
-        self.sample_data = Some(sample_data);
-        self.position = 0.0;
-        self.state = VoiceState::Attack;
-        self.gain = velocity as Sample / 127.0;
-        self.adsr.note_on();
-    }
-
-    pub fn stop(&mut self) {
-        self.adsr.note_off();
-    }
-
-    pub fn is_idle(&self) -> bool {
-        self.state == VoiceState::Idle || self.state == VoiceState::Finished
-    }
-
-    /// Process one frame (mono output). Returns the sample value.
-    fn process_frame(&mut self) -> Sample {
-        if self.state == VoiceState::Idle || self.state == VoiceState::Finished {
-            return 0.0;
-        }
-
-        let data = match &self.sample_data {
-            Some(d) => d,
-            None => return 0.0,
-        };
-
-        let pos = self.position as usize;
-        if pos >= data.frames.len() {
-            if self.loop_enabled && data.total_frames > 0 {
-                // Simple loop
-                self.position = self.loop_start as f32;
-            } else {
-                self.state = VoiceState::Finished;
-                return 0.0;
-            }
-        }
-
-        // Simple linear interpolation between frames
-        let pos_floor = self.position as usize;
-        let frac = self.position - pos_floor as f32;
-
-        let sample = if pos_floor + 1 < data.frames.len() {
-            let s0 = data.frames[pos_floor];
-            let s1 = data.frames[pos_floor + 1];
-            s0 + (s1 - s0) * frac
-        } else {
-            data.frames[pos_floor.min(data.frames.len() - 1)]
-        };
-
-        self.position += 1.0; // Advance by 1 frame (no pitch shifting for now)
-
-        // Apply ADSR envelope
-        let env = self.adsr.process(self.sample_rate);
-        let env_value = if self.adsr.is_finished() {
-            self.state = VoiceState::Finished;
-            0.0
-        } else {
-            env
-        };
-
-        sample * self.gain * env_value
-    }
-}
-
-/// Pool de vozes pré-alocado.
-pub struct VoicePool {
-    voices: Vec<Voice>,
-    max_voices: usize,
-}
-
-impl VoicePool {
-    pub fn new(max_voices: usize, sample_rate: u32) -> Self {
-        let voices = (0..max_voices).map(|_| Voice::new(sample_rate)).collect();
-        Self {
-            voices,
-            max_voices,
-        }
-    }
-
-    pub fn alloc(&mut self, sample_data: SampleData, note: u8, velocity: u8) -> Option<usize> {
-        // Find an idle voice
-        for (i, voice) in self.voices.iter_mut().enumerate() {
-            if voice.is_idle() {
-                voice.start(sample_data, note, velocity);
-                return Some(i);
-            }
-        }
-        // No idle voices - steal oldest (simple: take first non-idle)
-        // For now, just return None (voice stealing not implemented)
-        None
-    }
-
-    pub fn release(&mut self, index: usize) {
-        if index < self.voices.len() {
-            self.voices[index].stop();
-        }
-    }
-
-    pub fn process_all(&mut self, output: &mut [Sample]) {
-        // Fill with silence first
-        for s in output.iter_mut() {
-            *s = 0.0;
-        }
-
-        // Mix all active voices (mono mix for now)
-        for voice in self.voices.iter_mut() {
-            if !voice.is_idle() {
-                for i in 0..output.len() {
-                    let frame = voice.process_frame();
-                    output[i] += frame;
-                }
-            }
-        }
-    }
-
-    pub fn active_count(&self) -> usize {
-        self.voices.iter().filter(|v| !v.is_idle()).count()
-    }
-
-    pub fn max_voices(&self) -> usize {
-        self.max_voices
-    }
-}
-
 /// Gerenciador de samples (streaming, cache, memória).
 pub struct SampleEngine {
     voice_pool: VoicePool,
@@ -568,31 +479,34 @@ pub struct SampleEngine {
     stats: MemoryStats,
     sample_rate: u32,
     current_sample_path: Option<String>,
+    stream_readers: HashMap<usize, StreamingReader>,
+    next_stream_id: usize,
 }
 
 impl SampleEngine {
     pub fn new(sample_rate: u32, max_voices: usize, budget: MemoryBudget) -> Self {
         Self {
             voice_pool: VoicePool::new(max_voices, sample_rate),
-            cache: SampleCache::new(100), // Max 100 samples in cache
+            cache: SampleCache::new(100),
             budget,
             stats: MemoryStats::default(),
             sample_rate,
             current_sample_path: None,
+            stream_readers: HashMap::new(),
+            next_stream_id: 0,
         }
     }
 
-    /// Load a WAV file into the cache.
+    /// Load a WAV file into the cache (full load into RAM).
     pub fn load_wav(&mut self, path: &str) -> CoreResult<()> {
         let path_buf = PathBuf::from(path);
 
-        // Check if already cached
         if self.cache.contains(&path_buf) {
             self.stats.cache_hits.fetch_add(1, Ordering::Relaxed);
+            self.current_sample_path = Some(path.to_string());
             return Ok(());
         }
 
-        // Read the file
         let mut reader = UniversalReader::open(path)?;
         let metadata = reader.read_metadata()?;
         let total_frames = metadata.total_frames as usize;
@@ -607,7 +521,6 @@ impl SampleEngine {
             if read == 0 {
                 break;
             }
-            // For interleaved: buffer contains f32 samples (already interleaved by reader)
             frames.extend_from_slice(&buffer[..read * channels]);
         }
 
@@ -618,9 +531,8 @@ impl SampleEngine {
             total_frames: metadata.total_frames,
         };
 
-        let data_size = (data.frames.len() * 4) as u64; // 4 bytes per f32
+        let data_size = (data.frames.len() * 4) as u64;
 
-        // Check memory budget
         let current_ram = self.stats.ram_used_bytes.load(Ordering::Relaxed);
         if current_ram + data_size > self.budget.max_ram_bytes {
             return Err(nexus_core::CoreError::IoError(
@@ -628,7 +540,7 @@ impl SampleEngine {
             ));
         }
 
-        self.cache.insert(path_buf, data);
+        self.cache.insert(path_buf, data.clone());
         self.stats
             .ram_used_bytes
             .fetch_add(data_size, Ordering::Relaxed);
@@ -639,18 +551,74 @@ impl SampleEngine {
         Ok(())
     }
 
-    /// Processa comandos recebidos da thread de controle (UI/MIDI).
-    /// Chamado na thread de áudio antes do processamento de áudio.
-    /// Não realiza alocações, I/O de disco ou bloqueios (exceto try_recv no canal).
+    /// Open a WAV file for streaming (does not load into RAM).
+    pub fn stream_wav(&mut self, path: &str) -> CoreResult<usize> {
+        let reader = StreamingReader::open(path, 65536)?;
+        let id = self.next_stream_id;
+        self.next_stream_id += 1;
+        self.stream_readers.insert(id, reader);
+        Ok(id)
+    }
+
+    /// Start playing a note on a voice using a cached sample.
+    pub fn note_on_memory(&mut self, path: &str, note: u8, velocity: u8) -> CoreResult<()> {
+        let path_buf = PathBuf::from(path);
+
+        let data = self.cache.get(&path_buf);
+
+        let data = match data {
+            Some(d) => d,
+            None => {
+                let path_clone = path.to_string();
+                self.load_wav(&path_clone)?;
+                self.cache.get(&path_buf).ok_or_else(|| {
+                    nexus_core::CoreError::SampleNotFound(path.to_string())
+                })?
+            }
+        };
+
+        if let Some(voice_idx) = self.voice_pool.alloc_memory(data, note, velocity) {
+            let _ = voice_idx;
+            Ok(())
+        } else {
+            Err(nexus_core::CoreError::IoError("No voices available".to_string()))
+        }
+    }
+
+    /// Start playing a note on a voice using streaming.
+    pub fn note_on_stream(&mut self, stream_id: usize, note: u8, velocity: u8) -> CoreResult<()> {
+        if self.stream_readers.contains_key(&stream_id) {
+            if let Some(voice_idx) = self.voice_pool.alloc_stream(stream_id, note, velocity) {
+                let _ = voice_idx;
+                Ok(())
+            } else {
+                Err(nexus_core::CoreError::IoError("No voices available".to_string()))
+            }
+        } else {
+            Err(nexus_core::CoreError::SampleNotFound(format!("Stream {}", stream_id)))
+        }
+    }
+
+    /// Stop a note (trigger release).
+    pub fn note_off(&mut self, _note: u8) {
+        for i in 0..self.voice_pool.max_voices() {
+            self.voice_pool.release(i);
+        }
+    }
+
+    /// Process commands from the control thread.
     pub fn process_commands(&mut self, command_receiver: &crossbeam_channel::Receiver<AudioCommand>) {
         while let Ok(cmd) = command_receiver.try_recv() {
             match cmd {
                 AudioCommand::LoadWav { path } => {
                     let _ = self.load_wav(&path);
                 }
+                AudioCommand::StreamWav { path } => {
+                    let _ = self.stream_wav(&path);
+                }
                 AudioCommand::NoteOn { note, velocity } => {
                     if let Some(path) = self.current_sample_path.clone() {
-                        let _ = self.note_on(&path, note, velocity);
+                        let _ = self.note_on_memory(&path, note, velocity);
                     }
                 }
                 AudioCommand::NoteOff { note } => {
@@ -660,56 +628,14 @@ impl SampleEngine {
         }
     }
 
-    /// Start playing a note on a voice using a cached sample.
-    pub fn note_on(&mut self, path: &str, note: u8, velocity: u8) -> CoreResult<()> {
-        let path_buf = PathBuf::from(path);
-
-        let data = match self.cache.get(&path_buf) {
-            Some(d) => d.clone(),
-            None => {
-                // Try to load it
-                self.load_wav(path)?;
-                self.cache.get(&path_buf).cloned().ok_or_else(|| {
-                    nexus_core::CoreError::SampleNotFound(path.to_string())
-                })?
-            }
-        };
-
-        if let Some(voice_idx) = self.voice_pool.alloc(data, note, velocity) {
-            let _ = voice_idx; // Voice started
-            Ok(())
-        } else {
-            Err(nexus_core::CoreError::IoError("No voices available".to_string()))
-        }
-    }
-
-    /// Stop a note (trigger release).
-    pub fn note_off(&mut self, _note: u8) {
-        // Simple: release all voices playing this note
-        // For now, release all active voices
-        for i in 0..self.voice_pool.max_voices() {
-            self.voice_pool.release(i);
-        }
-    }
-
     /// Process one buffer of audio (mono).
     pub fn process(&mut self, buffer: &mut [Sample]) {
-        self.voice_pool.process_all(buffer);
-    }
-
-    pub fn send_midi(&mut self, message: MidiMessage) {
-        match message {
-            MidiMessage::NoteOn { note, velocity, .. } => {
-                // For now, we need a sample path. This is a placeholder.
-                // In a real implementation, the instrument engine maps notes to samples.
-                let _ = note;
-                let _ = velocity;
-            }
-            MidiMessage::NoteOff { note, .. } => {
-                self.note_off(note);
-            }
-            _ => {}
+        // Fill streaming buffers before processing
+        for reader in self.stream_readers.values_mut() {
+            let _ = reader.fill_buffer();
         }
+
+        self.voice_pool.process_all(buffer, &mut self.stream_readers);
     }
 
     pub fn active_voices(&self) -> usize {
@@ -728,11 +654,11 @@ mod tests {
 
     fn create_test_wav(path: &str) {
         let sample_rate: u32 = 44100;
-        let channels: u16 = 1; // Mono for simplicity
+        let channels: u16 = 1;
         let bits_per_sample: u16 = 16;
         let byte_rate = sample_rate * channels as u32 * (bits_per_sample / 8) as u32;
         let block_align = channels * (bits_per_sample / 8);
-        let num_samples = 4410; // 0.1 second
+        let num_samples = 4410;
         let data_size = num_samples as u32 * block_align as u32;
         let file_size = 36 + data_size;
 
@@ -774,11 +700,9 @@ mod tests {
             frames: vec![0.5; 44100],
             total_frames: 44100,
         };
-        let idx = pool.alloc(data, 60, 100).unwrap();
+        let idx = pool.alloc_memory(data, 60, 100).unwrap();
         assert_eq!(pool.active_count(), 1);
         pool.release(idx);
-        // After release, voice should be in release state, not idle yet
-        assert!(pool.active_count() >= 0);
     }
 
     #[test]
@@ -788,14 +712,26 @@ mod tests {
 
         let mut se = SampleEngine::new(44100, 16, MemoryBudget::default());
         se.load_wav(path).unwrap();
-        se.note_on(path, 60, 100).unwrap();
+        se.note_on_memory(path, 60, 100).unwrap();
         assert!(se.active_voices() > 0);
 
         let mut buffer = [0.0f32; 512];
         se.process(&mut buffer);
-        // Should have some audio
         let has_audio = buffer.iter().any(|s| *s != 0.0);
         assert!(has_audio);
+    }
+
+    #[test]
+    fn circular_buffer_write_read() {
+        let mut cb = CircularBuffer::new(1024);
+        let data = [0.5f32; 100];
+        let written = cb.write(&data);
+        assert_eq!(written, 100);
+
+        let mut out = [0.0f32; 50];
+        let read = cb.read(&mut out);
+        assert_eq!(read, 50);
+        assert!(out.iter().all(|s| *s == 0.5));
     }
 
     #[test]
