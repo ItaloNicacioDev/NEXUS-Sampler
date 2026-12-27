@@ -173,60 +173,37 @@ impl UniversalReader {
 
         // Decode all packets into PCM samples (interleaved f32)
         let mut samples: Vec<Sample> = Vec::new();
-        let mut packet = match format.next_packet() {
-            Ok(Some(p)) => p,
-            Ok(None) => {
-                return Err(nexus_core::CoreError::FormatRead("No packets found".to_string()))
-            }
-            Err(e) => {
-                return Err(nexus_core::CoreError::FormatRead(format!(
-                    "Symphonia read packet failed: {}",
-                    e
-                )))
-            }
-        };
 
-        loop {
+        for packet in format.packets() {
+            let packet = match packet {
+                Ok(p) => p,
+                Err(e) => {
+                    return Err(nexus_core::CoreError::FormatRead(format!(
+                        "Symphonia read packet failed: {}",
+                        e
+                    )))
+                }
+            };
+
+            // Skip packets not belonging to our track
+            if packet.track_id != track_id {
+                continue;
+            }
+
             // Consume any new metadata
             while !format.metadata().is_latest() {
                 format.metadata().pop();
             }
 
-            if packet.track_id != track_id {
-                match format.next_packet() {
-                    Ok(Some(p)) => packet = p,
-                    Ok(None) => break,
-                    Err(e) => {
-                        return Err(nexus_core::CoreError::FormatRead(format!(
-                            "Symphonia read packet failed: {}",
-                            e
-                        )))
-                    }
-                }
-                continue;
-            }
-
             // Decode the packet into audio samples
             match decoder.decode(&packet) {
-                Ok(decoded) => {
-                    let frames = decoded.frames();
+                Ok(audio_buf) => {
+                    // Ensure the vector is large enough to hold all interleaved samples
+                    let current_len = samples.len();
+                    samples.resize(current_len + audio_buf.samples_interleaved(), 0.0);
 
-                    // Access each channel plane and interleave manually
-                    for ch_idx in 0..channels as usize {
-                        if let Some(plane) = decoded.plane(ch_idx) {
-                            for frame in 0..frames {
-                                // Interleave: channel 0 frame 0, channel 1 frame 0, channel 0 frame 1, ...
-                                let sample_index = frame * channels as usize + ch_idx;
-                                // Ensure samples vec is large enough
-                                while samples.len() <= sample_index {
-                                    samples.push(0.0);
-                                }
-                                samples[sample_index] = plane[frame] as Sample;
-                            }
-                        }
-                    }
-
-                    let _ = frames;
+                    // Copy interleaved samples into our buffer (f32)
+                    audio_buf.copy_to_slice_interleaved(&mut samples[current_len..]);
                 }
                 Err(SymphoniaError::IoError(_)) => {
                     // Skip packet on IO error
@@ -238,17 +215,6 @@ impl UniversalReader {
                     return Err(nexus_core::CoreError::FormatRead(format!(
                         "Symphonia decode failed: {}",
                         err
-                    )))
-                }
-            }
-
-            match format.next_packet() {
-                Ok(Some(p)) => packet = p,
-                Ok(None) => break,
-                Err(e) => {
-                    return Err(nexus_core::CoreError::FormatRead(format!(
-                        "Symphonia read packet failed: {}",
-                        e
                     )))
                 }
             }
