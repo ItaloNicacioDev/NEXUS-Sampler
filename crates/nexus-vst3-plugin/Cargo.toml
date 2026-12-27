@@ -5,6 +5,10 @@ name = "nexus-vst3-plugin"
 description = "VST3/CLAP plugin for NEXUS Sampler"
 edition = "2024"
 
+[lib]
+name = "nexus_vst3_plugin"
+crate-type = ["cdylib"]
+
 [dependencies]
 nexus-core = { workspace = true }
 nih-plug-core = { workspace = true }
