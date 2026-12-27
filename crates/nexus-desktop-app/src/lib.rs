@@ -14,7 +14,6 @@ use rfd::FileDialog;
 
 use nexus_audio_engine::AudioEngine;
 use nexus_core::Sample;
-use nexus_format_readers::WavReader;
 use nexus_midi_engine::MidiEngine;
 use nexus_sample_engine::{AudioCommand, MemoryBudget, SampleEngine};
 use nexus_settings::Settings;
