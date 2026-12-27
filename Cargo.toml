@@ -70,6 +70,9 @@ rusqlite = { version = "0.31", features = ["bundled"] }
 # GUI
 egui = "0.29"
 eframe = "0.29"
+rfd = "0.14"
+
+# File dialog (Windows native)
 
 # Plugin
 nih-plug-core = { package = "nih_plug_core", version = "0.1" }
