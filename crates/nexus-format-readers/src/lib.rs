@@ -13,12 +13,15 @@ use nexus_core::{CoreResult, InstrumentDefinition, Sample, SampleMetadata};
 use std::io::{Cursor, Read, Seek};
 use std::path::Path;
 
-use symphonia::core::codecs::DecoderOptions;
+use symphonia::core::audio::sample::Sample as SymphoniaSample;
+use symphonia::core::codecs::audio::AudioDecoderOptions;
+use symphonia::core::errors::Error as SymphoniaError;
 use symphonia::core::formats::FormatOptions;
+use symphonia::core::formats::TrackType;
+use symphonia::core::formats::probe::Hint;
 use symphonia::core::io::MediaSourceStream;
 use symphonia::core::meta::MetadataOptions;
-use symphonia::core::probe::Hint;
-use symphonia::default::get_protected;
+use symphonia::default::{get_codecs, get_probe};
 
 /// Result of opening an audio file, containing decoded PCM data and metadata.
 struct DecodedAudio {
@@ -105,9 +108,9 @@ impl UniversalReader {
             nexus_core::CoreError::IoError(format!("Failed to open {}: {}", path, e))
         })?;
 
-        let media_source = MediaSourceStream::new(Box::new(file));
+        let media_source = MediaSourceStream::new(Box::new(file), Default::default());
 
-        // Create a hint for the format
+        // Create a hint for the format based on file extension
         let mut hint = Hint::new();
         if let Some(ext) = Path::new(path).extension() {
             if let Some(ext_str) = ext.to_str() {
@@ -115,10 +118,10 @@ impl UniversalReader {
             }
         }
 
-        // Probe the format
-        let probed = get_protected()
-            .format(
-                &Hint::new(),
+        // Probe the format using Symphonia
+        let mut format = get_probe()
+            .probe(
+                &hint,
                 media_source,
                 &FormatOptions::default(),
                 &MetadataOptions::default(),
@@ -130,23 +133,37 @@ impl UniversalReader {
                 ))
             })?;
 
-        let mut format = probed.format;
-        let track_id = format
-            .tracks()
-            .iter()
-            .find(|t| t.codec_params.codec != symphonia::core::codecs::CODEC_TYPE_NULL)
-            .map(|t| t.id)
-            .ok_or_else(|| {
-                nexus_core::CoreError::FormatRead("No audio track found".to_string())
-            })?;
+        // Find the first audio track with a known codec
+        let track = format
+            .default_track(TrackType::Audio)
+            .ok_or_else(|| nexus_core::CoreError::FormatRead("No audio track found".to_string()))?;
 
-        let mut decoder = symphonia::default::get_codecs()
-            .make(
-                format.tracks()[track_id as usize]
-                    .codec_params
-                    .clone(),
-                &DecoderOptions::default(),
-            )
+        let track_id = track.id;
+
+        let codec_params = track
+            .codec_params
+            .as_ref()
+            .ok_or_else(|| nexus_core::CoreError::FormatRead("No codec params".to_string()))?;
+
+        // Extract audio parameters from codec params
+        let audio_params = codec_params.audio().ok_or_else(|| {
+            nexus_core::CoreError::FormatRead("No audio codec params".to_string())
+        })?;
+
+        let sample_rate = audio_params.sample_rate.ok_or_else(|| {
+            nexus_core::CoreError::FormatRead("No sample rate found".to_string())
+        })? as u32;
+
+        let channels = audio_params
+            .channels
+            .map(|c| c.count() as u16)
+            .ok_or_else(|| nexus_core::CoreError::FormatRead("No channel count found".to_string()))?;
+
+        let bit_depth = audio_params.bits_per_sample.map(|b| b as u16);
+
+        // Create decoder using AudioDecoderOptions
+        let mut decoder = get_codecs()
+            .make_audio_decoder(codec_params, &AudioDecoderOptions::default())
             .map_err(|e| {
                 nexus_core::CoreError::FormatRead(format!(
                     "Symphonia decoder creation failed: {}",
@@ -154,24 +171,13 @@ impl UniversalReader {
                 ))
             })?;
 
-        let codec_params = format.tracks()[track_id as usize]
-            .codec_params
-            .clone();
-
-        let sample_rate = codec_params.sample_rate.ok_or_else(|| {
-            nexus_core::CoreError::FormatRead("No sample rate found".to_string())
-        })? as u32;
-
-        let channels = codec_params.channels.ok_or_else(|| {
-            nexus_core::CoreError::FormatRead("No channel count found".to_string())
-        })? as u16;
-
-        let bit_depth = codec_params.bits_per_sample.map(|b| b as u16);
-
-        // Decode all packets into PCM
+        // Decode all packets into PCM samples (interleaved f32)
         let mut samples: Vec<Sample> = Vec::new();
         let mut packet = match format.next_packet() {
-            Ok(p) => p,
+            Ok(Some(p)) => p,
+            Ok(None) => {
+                return Err(nexus_core::CoreError::FormatRead("No packets found".to_string()))
+            }
             Err(e) => {
                 return Err(nexus_core::CoreError::FormatRead(format!(
                     "Symphonia read packet failed: {}",
@@ -181,49 +187,70 @@ impl UniversalReader {
         };
 
         loop {
-            // Consume any new metadata that has been read since the last packet.
-            while !format.metadata().is_empty() {
-                format.pop_metadata();
+            // Consume any new metadata
+            while !format.metadata().is_latest() {
+                format.metadata().pop();
             }
 
-            if packet.track_id() != track_id {
+            if packet.track_id != track_id {
                 match format.next_packet() {
-                    Ok(p) => packet = p,
-                    Err(_) => break,
+                    Ok(Some(p)) => packet = p,
+                    Ok(None) => break,
+                    Err(e) => {
+                        return Err(nexus_core::CoreError::FormatRead(format!(
+                            "Symphonia read packet failed: {}",
+                            e
+                        )))
+                    }
                 }
                 continue;
             }
 
-            // Decode the packet into samples
+            // Decode the packet into audio samples
             match decoder.decode(&packet) {
                 Ok(decoded) => {
                     let frames = decoded.frames();
-                    let chs = decoded.channels() as usize;
 
-                    // Symphonia returns interleaved samples as f32
-                    for frame in 0..frames {
-                        for ch in 0..chs {
-                            if let Some(s) = decoded.chan(ch).get(frame) {
-                                samples.push(*s);
+                    // Access each channel plane and interleave manually
+                    for ch_idx in 0..channels as usize {
+                        if let Some(plane) = decoded.plane(ch_idx) {
+                            for frame in 0..frames {
+                                // Interleave: channel 0 frame 0, channel 1 frame 0, channel 0 frame 1, ...
+                                let sample_index = frame * channels as usize + ch_idx;
+                                // Ensure samples vec is large enough
+                                while samples.len() <= sample_index {
+                                    samples.push(0.0);
+                                }
+                                samples[sample_index] = plane[frame] as Sample;
                             }
                         }
                     }
+
+                    let _ = frames;
                 }
-                Err(symphonia::core::errors::Error::DecodeError) => {
-                    // End of stream or undecodable packet
-                    break;
+                Err(SymphoniaError::IoError(_)) => {
+                    // Skip packet on IO error
                 }
-                Err(e) => {
+                Err(SymphoniaError::DecodeError(_)) => {
+                    // Skip undecodable packet
+                }
+                Err(err) => {
                     return Err(nexus_core::CoreError::FormatRead(format!(
                         "Symphonia decode failed: {}",
-                        e
+                        err
                     )))
                 }
             }
 
             match format.next_packet() {
-                Ok(p) => packet = p,
-                Err(_) => break,
+                Ok(Some(p)) => packet = p,
+                Ok(None) => break,
+                Err(e) => {
+                    return Err(nexus_core::CoreError::FormatRead(format!(
+                        "Symphonia read packet failed: {}",
+                        e
+                    )))
+                }
             }
         }
 
