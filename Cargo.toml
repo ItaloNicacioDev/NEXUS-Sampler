@@ -1,0 +1,70 @@
+# NEXUS Sampler - Cargo Workspace
+
+[workspace]
+resolver = "2"
+members = [
+    "crates/nexus-core",
+    "crates/nexus-audio-engine",
+    "crates/nexus-sample-engine",
+    "crates/nexus-format-readers",
+    "crates/nexus-kontakt-compat",
+    "crates/nexus-library-manager",
+    "crates/nexus-midi-engine",
+    "crates/nexus-dsp-engine",
+    "crates/nexus-effects-engine",
+    "crates/nexus-routing-engine",
+    "crates/nexus-desktop-app",
+    "crates/nexus-vst3-plugin",
+    "crates/nexus-settings",
+    "crates/nexus-diagnostics",
+]
+exclude = []
+
+[workspace.package]
+version = "0.1.0"
+edition = "2024"
+authors = ["NEXUS Sampler Project"]
+license = "MIT OR Apache-2.0"
+
+[workspace.dependencies]
+# Core
+serde = { version = "1", features = ["derive"] }
+serde_json = "1"
+thiserror = "1"
+tracing = "0.1"
+tracing-subscriber = { version = "0.3", features = ["env-filter"] }
+
+# Audio backends
+cpal = "0.15"
+
+# Audio decoding
+hound = "3"
+symphonia = { version = "0.7", default-features = false, features = ["codec-wav", "codec-aiff", "codec-flac"] }
+
+# DSP
+fundsp = "0.23"
+dasp = "0.5"
+
+# MIDI
+midir = "0.8"
+
+# Database
+rusqlite = { version = "0.31", features = ["bundled"] }
+
+# GUI
+egui = "0.29"
+eframe = "0.29"
+
+# Plugin
+nih-plug = { version = "0.6", features = ["egui"] }
+nih-plug-egui = "0.6"
+
+# Kontakt NCW (comunidade, futuro)
+ncw = "0.1"
+
+# Concurrency / lock-free
+crossbeam-channel = "0.5"
+atomic-float = "0.3"
+
+# Testing
+# Will be added per crate as needed
