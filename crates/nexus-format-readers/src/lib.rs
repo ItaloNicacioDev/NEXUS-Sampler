@@ -174,17 +174,7 @@ impl UniversalReader {
         // Decode all packets into PCM samples (interleaved f32)
         let mut samples: Vec<Sample> = Vec::new();
 
-        for packet in format.packets() {
-            let packet = match packet {
-                Ok(p) => p,
-                Err(e) => {
-                    return Err(nexus_core::CoreError::FormatRead(format!(
-                        "Symphonia read packet failed: {}",
-                        e
-                    )))
-                }
-            };
-
+        while let Ok(Some(packet)) = format.next_packet() {
             // Skip packets not belonging to our track
             if packet.track_id != track_id {
                 continue;
