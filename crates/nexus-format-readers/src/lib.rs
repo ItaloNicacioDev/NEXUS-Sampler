@@ -13,7 +13,6 @@ use nexus_core::{CoreResult, InstrumentDefinition, Sample, SampleMetadata};
 use std::io::{Cursor, Read, Seek};
 use std::path::Path;
 
-use symphonia::core::audio::sample::Sample as SymphoniaSample;
 use symphonia::core::codecs::audio::AudioDecoderOptions;
 use symphonia::core::errors::Error as SymphoniaError;
 use symphonia::core::formats::FormatOptions;
@@ -162,8 +161,12 @@ impl UniversalReader {
         let bit_depth = audio_params.bits_per_sample.map(|b| b as u16);
 
         // Create decoder using AudioDecoderOptions
+        let audio_codec_params = codec_params.audio().ok_or_else(|| {
+            nexus_core::CoreError::FormatRead("No audio codec parameters".to_string())
+        })?;
+
         let mut decoder = get_codecs()
-            .make_audio_decoder(codec_params, &AudioDecoderOptions::default())
+            .make_audio_decoder(audio_codec_params, &AudioDecoderOptions::default())
             .map_err(|e| {
                 nexus_core::CoreError::FormatRead(format!(
                     "Symphonia decoder creation failed: {}",
