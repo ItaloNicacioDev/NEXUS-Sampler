@@ -3,8 +3,8 @@
 [package]
 name = "nexus-kontakt-compat"
 description = "Kontakt format compatibility layer for NEXUS Sampler"
+edition = "2024"
 
 [dependencies]
 nexus-core = { workspace = true }
 ncw = { workspace = true }
-

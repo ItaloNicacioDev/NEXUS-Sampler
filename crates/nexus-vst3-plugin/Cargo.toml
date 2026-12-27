@@ -3,18 +3,8 @@
 [package]
 name = "nexus-vst3-plugin"
 description = "VST3/CLAP plugin for NEXUS Sampler"
+edition = "2024"
 
 [dependencies]
 nexus-core = { workspace = true }
-nexus-audio-engine = { workspace = true }
-nexus-sample-engine = { workspace = true }
-nexus-format-readers = { workspace = true }
-nexus-midi-engine = { workspace = true }
-nexus-dsp-engine = { workspace = true }
-nexus-effects-engine = { workspace = true }
-nih-plug = { workspace = true }
-nih-plug-egui = { workspace = true }
-egui = { workspace = true }
-crossbeam-channel = { workspace = true }
-atomic-float = { workspace = true }
-
+nih-plug-core = { workspace = true }

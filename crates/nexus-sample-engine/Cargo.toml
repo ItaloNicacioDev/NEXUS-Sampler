@@ -3,9 +3,11 @@
 [package]
 name = "nexus-sample-engine"
 description = "Sample voices, streaming, cache and memory management for NEXUS Sampler"
+edition = "2024"
 
 [dependencies]
 nexus-core = { workspace = true }
 nexus-audio-engine = { workspace = true }
+nexus-format-readers = { workspace = true }
+nexus-dsp-engine = { workspace = true }
 crossbeam-channel = { workspace = true }
-

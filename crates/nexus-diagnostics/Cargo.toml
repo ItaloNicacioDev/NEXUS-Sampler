@@ -3,8 +3,8 @@
 [package]
 name = "nexus-diagnostics"
 description = "Diagnostics and profiling for NEXUS Sampler"
+edition = "2024"
 
 [dependencies]
 nexus-core = { workspace = true }
 tracing = { workspace = true }
-

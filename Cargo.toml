@@ -55,7 +55,7 @@ cpal = "0.15"
 
 # Audio decoding
 hound = "3"
-symphonia = { version = "0.6", default-features = false, features = ["codec-wav", "codec-aiff", "codec-flac"] }
+symphonia = { version = "0.6", default-features = false, features = ["wav", "aiff", "flac"] }
 
 # DSP
 fundsp = "0.23"
@@ -72,8 +72,8 @@ egui = "0.29"
 eframe = "0.29"
 
 # Plugin
-nih-plug-core = { package = "nih_plug_core", version = "0.1", features = ["egui"] }
-nih-plug-egui = { package = "nih_plug_egui", version = "0.1" }
+nih-plug-core = { package = "nih_plug_core", version = "0.1" }
+nih-plug-derive = { package = "nih_plug_derive", version = "0.1.1" }
 
 # Kontakt NCW (comunidade, futuro)
 ncw = "0.1"

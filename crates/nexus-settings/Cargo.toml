@@ -3,9 +3,9 @@
 [package]
 name = "nexus-settings"
 description = "Settings persistence for NEXUS Sampler"
+edition = "2024"
 
 [dependencies]
 nexus-core = { workspace = true }
 serde = { workspace = true, features = ["derive"] }
 serde_json = { workspace = true }
-

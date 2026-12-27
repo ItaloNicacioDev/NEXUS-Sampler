@@ -37,6 +37,19 @@ pub struct NoteEvent {
     pub channel: u8,
 }
 
+impl NoteEvent {
+    pub fn from_midi(message: &MidiMessage) -> Option<Self> {
+        match message {
+            MidiMessage::NoteOn { note, velocity, channel } if *velocity > 0 => Some(NoteEvent {
+                note: *note,
+                velocity: *velocity,
+                channel: *channel,
+            }),
+            _ => None,
+        }
+    }
+}
+
 /// A generic MIDI message.
 #[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]
 pub enum MidiMessage {
@@ -107,6 +120,12 @@ pub enum CoreError {
     IoError(String),
 }
 
+impl From<std::io::Error> for CoreError {
+    fn from(err: std::io::Error) -> Self {
+        CoreError::IoError(err.to_string())
+    }
+}
+
 /// Result type alias using CoreError.
 pub type CoreResult<T> = Result<T, CoreError>;
 
@@ -151,11 +170,20 @@ pub trait InstrumentReader: Send + Sync {
 ///
 /// Used to communicate parameter changes from the UI/control thread to the
 /// audio thread without locks.
-#[derive(Debug, Clone, Copy)]
+#[derive(Debug)]
 pub struct ParameterValue {
     pub id: ParameterId,
     /// Atomic float for lock-free reads from the audio thread.
     pub value: AtomicF32,
+}
+
+impl Clone for ParameterValue {
+    fn clone(&self) -> Self {
+        Self {
+            id: self.id,
+            value: AtomicF32::new(self.value.load(std::sync::atomic::Ordering::Relaxed)),
+        }
+    }
 }
 
 impl ParameterValue {
@@ -177,9 +205,14 @@ impl ParameterValue {
     }
 }
 
-impl NoteNumber {
+/// Extension trait for NoteNumber to provide frequency conversion.
+pub trait NoteNumberExt {
     /// Convert a MIDI note number to frequency in Hz (A4 = 440 Hz, equal temperament).
-    pub fn to_frequency(self) -> f32 {
+    fn to_frequency(self) -> f32;
+}
+
+impl NoteNumberExt for NoteNumber {
+    fn to_frequency(self) -> f32 {
         440.0 * 2.0f32.powf((self as f32 - 69.0) / 12.0)
     }
 }
@@ -190,13 +223,13 @@ mod tests {
 
     #[test]
     fn note_to_frequency_a4() {
-        assert!((NoteNumber(69).to_frequency() - 440.0).abs() < 0.001);
+        assert!((69u8.to_frequency() - 440.0).abs() < 0.001);
     }
 
     #[test]
     fn note_to_frequency_c4() {
         // C4 is 9 semitones below A4
-        let f = NoteNumber(60).to_frequency();
+        let f = 60u8.to_frequency();
         assert!((f - 261.63).abs() < 0.1);
     }
 

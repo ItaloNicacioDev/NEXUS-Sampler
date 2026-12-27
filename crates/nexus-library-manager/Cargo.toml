@@ -3,8 +3,8 @@
 [package]
 name = "nexus-library-manager"
 description = "Library management and indexing for NEXUS Sampler"
+edition = "2024"
 
 [dependencies]
 nexus-core = { workspace = true }
 rusqlite = { workspace = true }
-

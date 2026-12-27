@@ -50,10 +50,11 @@ pub struct AudioEngine {
 
 impl AudioEngine {
     pub fn new(config: AudioEngineConfig) -> Self {
+        let sample_rate = config.sample_rate as f32;
         Self {
             config,
             is_running: AtomicBool::new(false),
-            sample_rate: config.sample_rate as f32,
+            sample_rate,
         }
     }
 

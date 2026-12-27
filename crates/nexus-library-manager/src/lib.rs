@@ -30,7 +30,7 @@ mod tests {
 
     #[test]
     fn library_manager_creates() {
-        let lm = LibraryManager::new().unwrap();
+        let mut lm = LibraryManager::new().unwrap();
         let instruments = lm.scan_instruments().unwrap();
         assert_eq!(instruments.len(), 0);
     }

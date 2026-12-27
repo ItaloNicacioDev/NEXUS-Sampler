@@ -3,9 +3,9 @@
 [package]
 name = "nexus-effects-engine"
 description = "Effects engine for NEXUS Sampler"
+edition = "2024"
 
 [dependencies]
 nexus-core = { workspace = true }
 nexus-dsp-engine = { workspace = true }
 fundsp = { workspace = true }
-

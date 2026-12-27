@@ -104,7 +104,7 @@ mod tests {
 
     #[test]
     fn adsr_starts_at_zero() {
-        let env = AdsrEnvelope::new();
+        let mut env = AdsrEnvelope::new();
         assert_eq!(env.process(44100.0), 0.0);
     }
 
@@ -121,7 +121,11 @@ mod tests {
     fn adsr_finishes_after_release() {
         let mut env = AdsrEnvelope::new();
         env.note_on();
-        // Process enough to go through all stages
+        // Process attack + decay (0.2s), then note_off, then release (0.3s)
+        for _ in 0..44100 {
+            env.process(44100.0);
+        }
+        env.note_off();
         for _ in 0..44100 * 2 {
             env.process(44100.0);
             if env.is_finished() {

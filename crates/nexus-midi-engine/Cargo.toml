@@ -3,9 +3,9 @@
 [package]
 name = "nexus-midi-engine"
 description = "MIDI input engine for NEXUS Sampler"
+edition = "2024"
 
 [dependencies]
 nexus-core = { workspace = true }
 midir = { workspace = true }
 crossbeam-channel = { workspace = true }
-

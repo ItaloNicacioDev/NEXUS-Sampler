@@ -3,8 +3,8 @@
 [package]
 name = "nexus-audio-engine"
 description = "Pure audio engine for NEXUS Sampler (backend-agnostic)"
+edition = "2024"
 
 [dependencies]
 nexus-core = { workspace = true }
 atomic-float = { workspace = true }
-

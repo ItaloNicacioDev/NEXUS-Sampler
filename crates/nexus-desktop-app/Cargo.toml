@@ -3,6 +3,7 @@
 [package]
 name = "nexus-desktop-app"
 description = "Desktop application for NEXUS Sampler"
+edition = "2024"
 
 [dependencies]
 nexus-core = { workspace = true }
@@ -20,4 +21,3 @@ egui = { workspace = true }
 eframe = { workspace = true }
 crossbeam-channel = { workspace = true }
 atomic-float = { workspace = true }
-

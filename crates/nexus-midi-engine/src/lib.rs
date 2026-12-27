@@ -40,18 +40,7 @@ impl MidiEngine {
     }
 }
 
-impl NoteEvent {
-    pub fn from_midi(message: &MidiMessage) -> Option<Self> {
-        match message {
-            MidiMessage::NoteOn { note, velocity, channel } if *velocity > 0 => Some(NoteEvent {
-                note: *note,
-                velocity: *velocity,
-                channel: *channel,
-            }),
-            _ => None,
-        }
-    }
-}
+
 
 #[cfg(test)]
 mod tests {
@@ -64,15 +53,4 @@ mod tests {
         assert!(!engine.is_running());
     }
 
-    #[test]
-    fn note_event_from_midi() {
-        let msg = MidiMessage::NoteOn {
-            note: 60,
-            velocity: 100,
-            channel: 0,
-        };
-        let ne = NoteEvent::from_midi(&msg).unwrap();
-        assert_eq!(ne.note, 60);
-        assert_eq!(ne.velocity, 100);
     }
-}
