@@ -122,8 +122,8 @@ impl UniversalReader {
             .probe(
                 &hint,
                 media_source,
-                &FormatOptions::default(),
-                &MetadataOptions::default(),
+                FormatOptions::default(),
+                MetadataOptions::default(),
             )
             .map_err(|e| {
                 nexus_core::CoreError::FormatRead(format!(
@@ -155,6 +155,7 @@ impl UniversalReader {
 
         let channels = audio_params
             .channels
+            .as_ref()
             .map(|c| c.count() as u16)
             .ok_or_else(|| nexus_core::CoreError::FormatRead("No channel count found".to_string()))?;
 
