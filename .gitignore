@@ -143,3 +143,4 @@ yarn.lock
 node_modules/
 
 # Fim do .gitignore
+build_vst3.ps1
