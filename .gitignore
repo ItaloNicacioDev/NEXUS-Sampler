@@ -1,0 +1,145 @@
+# =============================================================================
+# NEXUS Sampler — .gitignore
+# Arquivos e pastas que NÃO devem ser commitados no repositório
+# =============================================================================
+
+# -----------------------------------------------------------------------------
+# 1. Build artifacts (Rust / Cargo)
+# -----------------------------------------------------------------------------
+target/
+**/target/
+*.rs.bak
+
+# -----------------------------------------------------------------------------
+# 2. Cargo.lock
+# -----------------------------------------------------------------------------
+# Para bibliotecas: descomente a linha abaixo para não commitar o Cargo.lock
+# Para aplicativos/binários: mantenha o Cargo.lock commitado para builds reprodutíveis
+# Cargo.lock
+
+# -----------------------------------------------------------------------------
+# 3. IDEs e editores
+# -----------------------------------------------------------------------------
+# Visual Studio Code
+.vscode/
+*.code-workspace
+.history/
+
+# IntelliJ / CLion / Android Studio / RustRover
+.idea/
+*.iml
+*.ipr
+*.iws
+
+# Vim / Neovim
+*.swp
+*.swo
+*~
+
+# Emacs
+*.elc
+*~
+
+# -----------------------------------------------------------------------------
+# 4. Sistema operacional
+# -----------------------------------------------------------------------------
+# Windows
+Thumbs.db
+ehthumbs.db
+Desktop.ini
+$RECYCLE.BIN/
+
+# macOS
+.DS_Store
+.AppleDouble
+.LSOverride
+
+# Linux
+*~
+.fuse_hidden*
+
+# -----------------------------------------------------------------------------
+# 5. Ambiente e variáveis
+# -----------------------------------------------------------------------------
+.env
+.env.local
+.env.*.local
+*.env
+
+# -----------------------------------------------------------------------------
+# 6. Testes e cobertura
+# -----------------------------------------------------------------------------
+coverage/
+*.gcno
+*.gcda
+lcov.info
+
+# -----------------------------------------------------------------------------
+# 7. Documentação gerada
+# -----------------------------------------------------------------------------
+doc/
+target/doc/
+
+# -----------------------------------------------------------------------------
+# 8. Arquivos temporários e de cache
+# -----------------------------------------------------------------------------
+*.tmp
+*.temp
+*.cache
+*.log
+*.log.*
+*.dmp
+*.mdmp
+
+# -----------------------------------------------------------------------------
+# 9. OpenCode / memória do agente (NÃO commitado)
+# -----------------------------------------------------------------------------
+# A memória do OpenCode fica em D:\OpenCode\memory\, fora deste diretório,
+# mas caso algum arquivo seja criado aqui por acidente:
+*.mem
+*.context
+*.tasks
+*.next-steps
+index.json
+
+# -----------------------------------------------------------------------------
+# 10. Áudio e samples de teste (não commitar áudios pesados)
+# -----------------------------------------------------------------------------
+*.wav
+*.aiff
+*.flac
+*.mp3
+*.ogg
+*.ncw
+*.sf2
+*.sfz
+*.nki
+*.nkm
+*.nkp
+*.nicnt
+
+# Exceção: samples de teste mínimos para CI (se necessário)
+# !tests/samples/*.wav
+
+# -----------------------------------------------------------------------------
+# 11. Binários compilados e plugins
+# -----------------------------------------------------------------------------
+*.dll
+*.so
+*.dylib
+*.vst3
+*.component
+*.clap
+*.exe
+*.pdb
+
+# -----------------------------------------------------------------------------
+# 12. Outros
+# -----------------------------------------------------------------------------
+*.orig
+*.rej
+package-lock.json
+yarn.lock
+node_modules/
+
+# Fim do .gitignore
