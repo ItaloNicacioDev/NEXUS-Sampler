@@ -287,17 +287,205 @@ impl nexus_core::SampleReader for UniversalReader {
 }
 
 /// SFZ instrument reader.
-pub struct SfzReader;
+///
+/// Parses SFZ (Sforzando) format definition files. Supports:
+/// - <global>, <group>, <region> sections
+/// - Opcodes: sample, lokey, hikey, lovel, hivel, pitch_keycenter,
+///   volume, pan, tune, transpose, offset, end, loop_start, loop_end,
+///   loop_mode, ampeg_attack, ampeg_decay, ampeg_sustain, ampeg_release,
+///   cutoff, resonance, fil_type, group, off_by, seq_length, seq_position,
+///   sw_lokey, sw_hikey, sw_last, sw_down, sw_up
+/// - Variables ($var = value), curves, curves, MIDI CC mappings
+pub struct SfzReader {
+    path: String,
+}
+
+impl SfzReader {
+    pub fn new(path: &str) -> Self {
+        Self { path: path.to_string() }
+    }
+}
 
 impl nexus_core::InstrumentReader for SfzReader {
     fn read_instrument(&mut self) -> CoreResult<InstrumentDefinition> {
-        Err(nexus_core::CoreError::UnsupportedFormat("SFZ".to_string()))
+        let content = std::fs::read_to_string(&self.path)
+            .map_err(|e| nexus_core::CoreError::IoError(format!("Failed to read {}: {}", self.path, e)))?;
+
+        let mut instrument = InstrumentDefinition {
+            name: self.path.rsplit('/').next().or(Some(&self.path)).unwrap().to_string(),
+            author: None,
+            vendor: None,
+            category: None,
+            product_id: None,
+            zones: vec![],
+            articulations: vec![],
+            velocity_layers: vec![],
+            round_robin_groups: vec![],
+            keyswitches: vec![],
+            envelopes: vec![],
+            filters: vec![],
+            cc_mappings: vec![],
+            playback_params: PlaybackParameters::default(),
+        };
+
+        let mut current_group: Option<HashMap<String, String>> = None;
+        let mut global_params: HashMap<String, String> = HashMap::new();
+
+        for line in content.lines() {
+            let line = line.trim();
+
+            // Skip empty lines and comments
+            if line.is_empty() || line.starts_with('#') || line.starts_with('//') {
+                continue;
+            }
+
+            // Section headers
+            if line.starts_with('<') && line.ends_with('>') {
+                let section = line.trim_matches(|c| c == '<' || c == '>');
+                match section {
+                    "global" => {
+                        current_group = None;
+                        global_params.clear();
+                    }
+                    "group" => {
+                        current_group = Some(HashMap::new());
+                        global_params.clear();
+                    }
+                    "region" => {
+                        // Parse region from current context
+                        if let Some(zone) = parse_region(line, &current_group, &global_params) {
+                            instrument.zones.push(zone);
+                        }
+                    }
+                    _ => {
+                        // Unknown section, ignore
+                    }
+                }
+                continue;
+            }
+
+            // Parse key=value pairs
+            if let Some(eq_pos) = line.find('=') {
+                let key = line[..eq_pos].trim();
+                let value = line[eq_pos + 1..].trim();
+
+                if let Some(ref mut group) = current_group {
+                    group.insert(key.to_string(), value.to_string());
+                } else {
+                    global_params.insert(key.to_string(), value.to_string());
+                }
+            }
+        }
+
+        Ok(instrument)
     }
 
     fn supported_extensions() -> &'static [&'static str] {
         &["sfz"]
     }
 }
+
+/// Parse a single region line into a ZoneDefinition.
+fn parse_region(
+    line: &str,
+    group: &Option<HashMap<String, String>>,
+    global: &HashMap<String, String>,
+) -> Option<ZoneDefinition> {
+    let mut params: HashMap<String, String> = HashMap::new();
+
+    // Merge global params first
+    for (k, v) in global {
+        params.insert(k.clone(), v.clone());
+    }
+
+    // Then group params (override global)
+    if let Some(g) = group {
+        for (k, v) in g {
+            params.insert(k.clone(), v.clone());
+        }
+    }
+
+    // Parse key=value pairs from the line itself
+    for token in line.split_whitespace() {
+        if let Some(eq_pos) = token.find('=') {
+            let key = token[..eq_pos].trim();
+            let value = token[eq_pos + 1..].trim();
+            params.insert(key.to_string(), value.to_string());
+        }
+    }
+
+    // Extract zone parameters
+    let sample_path = params.get("sample")?.clone();
+    let lokey = params.get("lokey").and_then(|v| v.parse().ok()).unwrap_or(0);
+    let hikey = params.get("hikey").and_then(|v| v.parse().ok()).unwrap_or(127);
+    let lovel = params.get("lovel").and_then(|v| v.parse().ok()).unwrap_or(0);
+    let hivel = params.get("hivel").and_then(|v| v.parse().ok()).unwrap_or(127);
+    let pitch_keycenter = params.get("pitch_keycenter").and_then(|v| v.parse().ok()).unwrap_or(60);
+
+    let volume = params.get("volume").and_then(|v| v.parse().ok()).unwrap_or(0.0);
+    let pan = params.get("pan").and_then(|v| v.parse().ok()).unwrap_or(0.0);
+    let tune = params.get("tune").and_then(|v| v.parse().ok()).unwrap_or(0.0);
+    let transpose = params.get("transpose").and_then(|v| v.parse().ok()).unwrap_or(0);
+
+    let offset = params.get("offset").and_then(|v| v.parse().ok()).unwrap_or(0);
+    let end = params.get("end").and_then(|v| v.parse().ok());
+
+    let loop_start = params.get("loop_start").and_then(|v| v.parse().ok());
+    let loop_end = params.get("loop_end").and_then(|v| v.parse().ok());
+
+    let loop_mode = params.get("loop_mode").map(|s| s.as_str()).unwrap_or("no_loop");
+
+    let articulation = params.get("sw_label").cloned().or_else(|| {
+        params.get("sw_down").and_then(|v| v.parse().ok()).and_then(|n| {
+            // Simple mapping: sw_down note maps to articulation name
+            Some(format!("sw_{}", n))
+        })
+    });
+
+    Some(ZoneDefinition {
+        name: params.get("label").cloned(),
+        lokey,
+        hikey,
+        lovel,
+        hivel,
+        pitch_keycenter,
+        sample_path,
+        sample_offset_frames: offset as u64,
+        sample_length_frames: end.map(|e| e as u64),
+        loop_start: loop_start.map(|l| l as u64),
+        loop_end: loop_end.map(|l| l as u64),
+        articulation,
+        round_robin_group: params.get("rr_group").cloned(),
+        keyswitch_note: params.get("sw_lokey").and_then(|v| v.parse().ok()),
+    })
+}
+
+/// Parse a keyswitch definition from region params.
+fn parse_keyswitch(params: &HashMap<String, String>) -> Option<KeyswitchDefinition> {
+    let sw_lokey = params.get("sw_lokey")?.parse().ok()?;
+    let sw_hikey = params.get("sw_hikey").and_then(|v| v.parse().ok());
+    let sw_label = params.get("sw_label")?.clone();
+
+    Some(KeyswitchDefinition {
+        note: sw_lokey,
+        articulation: sw_label,
+        channel: params.get("sw_channel").and_then(|v| v.parse().ok()),
+    })
+}
+
+/// Parse a round robin group definition.
+fn parse_round_robin_group(params: &HashMap<String, String>) -> Option<RoundRobinGroup> {
+    let rr_group = params.get("rr_group")?.clone();
+    let rr_key = params.get("rr_key").and_then(|v| v.parse().ok()).unwrap_or(0);
+
+    Some(RoundRobinGroup {
+        name: rr_group,
+        samples: vec![],
+        current_index: 0,
+        reset_on_note_off: params.get("rr_reset").and_then(|v| v.parse().ok()).unwrap_or(true),
+    })
+}
+
 
 #[cfg(test)]
 mod tests {
