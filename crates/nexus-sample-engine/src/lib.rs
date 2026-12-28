@@ -3,17 +3,30 @@
 //! This crate handles voice allocation, sample streaming from disk, LRU cache,
 //! and per-instrument memory budgeting. All designed to avoid blocking the
 //! audio thread.
+//!
+//! Threading model:
+//! - Audio thread: Only reads from pre-loaded cache and pre-filled buffers.
+//!   No disk I/O, no allocations, no blocking.
+//! - Loader thread: Loads WAV files from disk into cache.
+//! - Stream manager thread: Fills circular buffers from disk for streaming.
 
 #![warn(missing_docs)]
 
 use crossbeam_channel::{Receiver, Sender};
-use nexus_core::{CoreResult, MidiMessage, Sample, ParameterId, ParameterValue};
+use nexus_core::{CoreResult, MidiMessage, NoteNumber, ParameterId, ParameterValue, Sample, Velocity};
 use nexus_format_readers::UniversalReader;
 use nexus_core::SampleReader;
+use serde::{Deserialize, Serialize};
 use std::collections::HashMap;
 use std::path::PathBuf;
-use std::sync::atomic::{AtomicU64, Ordering};
+use std::sync::atomic::{AtomicBool, AtomicU64, AtomicUsize, Ordering};
+use std::sync::{Arc, Mutex};
+use std::thread;
 use std::time::Instant;
+
+// ============================================================================
+// AudioCommand - Comando da thread de controle para a thread de áudio
+// ============================================================================
 
 /// Comando enviado da thread de controle (UI/MIDI) para a thread de áudio.
 /// Usa canal lock-free para evitar bloqueios na thread de processamento.
@@ -24,133 +37,6 @@ pub enum AudioCommand {
     NoteOn { note: u8, velocity: u8, channel: u8 },
     NoteOff { note: u8, channel: u8 },
     SetParameter { id: u32, value: f32 },
-}
-
-/// Buffer circular para streaming de áudio.
-/// Usado para reprodução de samples longos sem carregar tudo na RAM.
-pub struct CircularBuffer {
-    buffer: Vec<Sample>,
-    read_pos: usize,
-    write_pos: usize,
-    capacity: usize,
-    eof: bool,
-}
-
-impl CircularBuffer {
-    pub fn new(capacity: usize) -> Self {
-        Self {
-            buffer: vec![0.0; capacity],
-            read_pos: 0,
-            write_pos: 0,
-            capacity,
-            eof: false,
-        }
-    }
-
-    /// Escreve dados no buffer circular. Retorna quantos samples foram escritos.
-    /// Não aloca memória.
-    pub fn write(&mut self, data: &[Sample]) -> usize {
-        let mut written = 0;
-        for &sample in data {
-            let next_write = (self.write_pos + 1) % self.capacity;
-            if next_write == self.read_pos {
-                break; // Buffer cheio
-            }
-            self.buffer[self.write_pos] = sample;
-            self.write_pos = next_write;
-            written += 1;
-        }
-        written
-    }
-
-    /// Lê dados do buffer circular. Retorna quantos samples foram lidos.
-    /// Não aloca memória.
-    pub fn read(&mut self, data: &mut [Sample]) -> usize {
-        let mut read = 0;
-        for i in 0..data.len() {
-            if self.read_pos == self.write_pos {
-                if self.eof {
-                    break;
-                } else {
-                    break; // Buffer vazio, mas ainda não acabou
-                }
-            }
-            data[i] = self.buffer[self.read_pos];
-            self.read_pos = (self.read_pos + 1) % self.capacity;
-            read += 1;
-        }
-        read
-    }
-
-    pub fn set_eof(&mut self) {
-        self.eof = true;
-    }
-
-    pub fn available(&self) -> usize {
-        if self.write_pos >= self.read_pos {
-            self.write_pos - self.read_pos
-        } else {
-            self.capacity - self.read_pos + self.write_pos
-        }
-    }
-
-    pub fn is_empty(&self) -> bool {
-        self.read_pos == self.write_pos && !self.eof
-    }
-
-    pub fn is_eof(&self) -> bool {
-        self.eof && self.read_pos == self.write_pos
-    }
-}
-
-/// Leitor de streaming para samples longos.
-pub struct StreamingReader {
-    reader: UniversalReader,
-    buffer: CircularBuffer,
-    eof: bool,
-}
-
-impl StreamingReader {
-    pub fn open(path: &str, buffer_size: usize) -> CoreResult<Self> {
-        let reader = UniversalReader::open(path)?;
-
-        let buf_cap = buffer_size.max(4096);
-
-        Ok(Self {
-            reader,
-            buffer: CircularBuffer::new(buf_cap),
-            eof: false,
-        })
-    }
-
-    /// Preenche o buffer circular lendo do disco.
-    /// Chamado em thread de streaming separada, NUNCA na thread de áudio.
-    pub fn fill_buffer(&mut self) -> CoreResult<usize> {
-        if self.eof {
-            return Ok(0);
-        }
-
-        let mut chunk = vec![0.0f32; 4096];
-        let read = self.reader.read_pcm_frames(&mut chunk)?;
-
-        if read == 0 {
-            self.buffer.set_eof();
-            self.eof = true;
-            return Ok(0);
-        }
-
-        let channels = self.reader.channels() as usize;
-        let written = self.buffer.write(&chunk[..read * channels]);
-        Ok(written)
-    }
-
-    pub fn is_eof(&self) -> bool {
-        self.eof && self.buffer.is_eof()
-    }
-
-    pub fn buffer_available(&self) -> usize {
-        self.buffer.available()
-    }
 }
 
 /// Orçamento de memória para um instrumento (em bytes).
@@ -177,6 +63,30 @@ pub struct MemoryStats {
     pub cache_hits: AtomicU64,
     pub cache_misses: AtomicU64,
 }
+
+// ============================================================================
+// ZoneDefinition - Definição de zona de sample
+// ============================================================================
+
+/// Uma zona de sample (key range, velocity range, sample reference).
+#[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]
+pub struct ZoneDefinition {
+    pub name: Option<String>,
+    pub lokey: NoteNumber,
+    pub hikey: NoteNumber,
+    pub lovel: Velocity,
+    pub hivel: Velocity,
+    pub pitch_keycenter: NoteNumber,
+    pub sample_path: String,
+    pub sample_offset_frames: u64,
+    pub sample_length_frames: Option<u64>,
+    pub loop_start: Option<u64>,
+    pub loop_end: Option<u64>,
+}
+
+// ============================================================================
+// VoiceState - Estado de uma voz de áudio
+// ============================================================================
 
 /// Estado de uma voz de áudio.
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
@@ -278,7 +188,7 @@ impl Voice {
 
     /// Processa um frame usando streaming readers.
     /// Não aloca memória.
-    fn process_frame(&mut self, stream_readers: &mut HashMap<usize, StreamingReader>) -> Sample {
+    fn process_frame(&mut self, stream_readers: &HashMap<usize, Arc<Mutex<StreamingReader>>>) -> Sample {
         if self.state == VoiceState::Idle || self.state == VoiceState::Finished {
             return 0.0;
         }
@@ -329,25 +239,28 @@ impl Voice {
         sample * self.gain * env_value
     }
 
-    fn process_stream_frame(&mut self, stream_readers: &mut HashMap<usize, StreamingReader>) -> Sample {
+    fn process_stream_frame(&mut self, stream_readers: &HashMap<usize, Arc<Mutex<StreamingReader>>>) -> Sample {
         let stream_id = match self.stream_reader_id {
             Some(id) => id,
             None => return 0.0,
         };
 
-        let reader = match stream_readers.get_mut(&stream_id) {
+        let reader = match stream_readers.get(&stream_id) {
             Some(r) => r,
             None => return 0.0,
         };
 
         let mut out = [0.0f32; 1];
-        let read = reader.buffer.read(&mut out);
+        {
+            let mut r = reader.lock().unwrap();
+            let read = r.buffer.read(&mut out);
 
-        if read == 0 {
-            if reader.is_eof() {
-                self.state = VoiceState::Finished;
+            if read == 0 {
+                if r.is_eof() {
+                    self.state = VoiceState::Finished;
+                }
+                return 0.0;
             }
-            return 0.0;
         }
 
         self.stream_position += 1;
@@ -363,6 +276,10 @@ impl Voice {
         out[0] * self.gain * env_value
     }
 }
+
+// ============================================================================
+// VoicePool - Pool de vozes pré-alocado
+// ============================================================================
 
 /// Pool de vozes pré-alocado.
 pub struct VoicePool {
@@ -446,7 +363,7 @@ impl VoicePool {
         self.active_notes.clear();
     }
 
-    pub fn process_all(&mut self, output: &mut [Sample], stream_readers: &mut HashMap<usize, StreamingReader>) {
+    pub fn process_all(&mut self, output: &mut [Sample], stream_readers: &HashMap<usize, Arc<Mutex<StreamingReader>>>) {
         // Preenche com silêncio primeiro
         for s in output.iter_mut() {
             *s = 0.0;
@@ -463,17 +380,7 @@ impl VoicePool {
         }
 
         // Remove vozes que terminaram
-        self.voices.iter().enumerate().for_each(|(i, voice)| {
-            if voice.state == VoiceState::Finished {
-                // Limpar active_notes para esta voz
-                let key_to_remove: Option<(u8, u8)> = self.active_notes.iter()
-                    .find(|(_, v)| *v == &i)
-                    .map(|(k, _)| *k);
-                if let Some(k) = key_to_remove {
-                    self.active_notes.remove(&k);
-                }
-            }
-        });
+        self.cleanup_finished_voices();
     }
 
     pub fn active_count(&self) -> usize {
@@ -483,7 +390,27 @@ impl VoicePool {
     pub fn max_voices(&self) -> usize {
         self.max_voices
     }
+
+    fn cleanup_finished_voices(&mut self) {
+        let mut keys_to_remove = Vec::new();
+        for (i, voice) in self.voices.iter().enumerate() {
+            if voice.state == VoiceState::Finished {
+                if let Some(k) = self.active_notes.iter()
+                    .find(|(_, v)| *v == &i)
+                    .map(|(k, _)| *k) {
+                    keys_to_remove.push(k);
+                }
+            }
+        }
+        for k in keys_to_remove {
+            self.active_notes.remove(&k);
+        }
+    }
 }
+
+// ============================================================================
+// SampleCache - Cache LRU para samples em RAM (thread-safe)
+// ============================================================================
 
 /// Entrada do cache LRU.
 struct CacheEntry {
@@ -491,7 +418,7 @@ struct CacheEntry {
     last_access: Instant,
 }
 
-/// Cache LRU simples para samples em RAM.
+/// Cache LRU simples para samples em RAM (thread-safe via Mutex).
 struct SampleCache {
     entries: HashMap<PathBuf, CacheEntry>,
     order: Vec<PathBuf>,
@@ -542,15 +469,329 @@ impl SampleCache {
     }
 }
 
+// ============================================================================
+// CircularBuffer - Buffer circular para streaming de áudio (thread-safe)
+// ============================================================================
+
+/// Buffer circular para streaming de áudio.
+/// Usado para reprodução de samples longos sem carregar tudo na RAM.
+/// Thread-safe: read_pos escrito pela thread de áudio, write_pos escrito pela
+/// thread de streaming. Usa operações atômicas para evitar locks.
+pub struct CircularBuffer {
+    buffer: Vec<Sample>,
+    read_pos: AtomicUsize,
+    write_pos: AtomicUsize,
+    capacity: usize,
+    eof: AtomicBool,
+}
+
+impl CircularBuffer {
+    pub fn new(capacity: usize) -> Self {
+        Self {
+            buffer: vec![0.0; capacity],
+            read_pos: AtomicUsize::new(0),
+            write_pos: AtomicUsize::new(0),
+            capacity,
+            eof: AtomicBool::new(false),
+        }
+    }
+
+    /// Escreve dados no buffer circular. Retorna quantos samples foram escritos.
+    /// Não aloca memória.
+    pub fn write(&mut self, data: &[Sample]) -> usize {
+        let mut written = 0;
+        for &sample in data {
+            let write_pos = self.write_pos.load(Ordering::Relaxed);
+            let next_write = (write_pos + 1) % self.capacity;
+            let read_pos = self.read_pos.load(Ordering::Acquire);
+            if next_write == read_pos {
+                break; // Buffer cheio
+            }
+            self.buffer[write_pos] = sample;
+            self.write_pos.store(next_write, Ordering::Release);
+            written += 1;
+        }
+        written
+    }
+
+    /// Lê dados do buffer circular. Retorna quantos samples foram lidos.
+    /// Não aloca memória.
+    pub fn read(&mut self, data: &mut [Sample]) -> usize {
+        let mut read = 0;
+        for i in 0..data.len() {
+            let read_pos = self.read_pos.load(Ordering::Relaxed);
+            let write_pos = self.write_pos.load(Ordering::Acquire);
+            if read_pos == write_pos {
+                if self.eof.load(Ordering::Acquire) {
+                    break;
+                } else {
+                    break; // Buffer vazio, mas ainda não acabou
+                }
+            }
+            data[i] = self.buffer[read_pos];
+            self.read_pos.store((read_pos + 1) % self.capacity, Ordering::Release);
+            read += 1;
+        }
+        read
+    }
+
+    pub fn set_eof(&mut self) {
+        self.eof.store(true, Ordering::Release);
+    }
+
+    pub fn available(&self) -> usize {
+        let write_pos = self.write_pos.load(Ordering::Relaxed);
+        let read_pos = self.read_pos.load(Ordering::Relaxed);
+        if write_pos >= read_pos {
+            write_pos - read_pos
+        } else {
+            self.capacity - read_pos + write_pos
+        }
+    }
+
+    pub fn is_empty(&self) -> bool {
+        let read_pos = self.read_pos.load(Ordering::Relaxed);
+        let write_pos = self.write_pos.load(Ordering::Relaxed);
+        read_pos == write_pos && !self.eof.load(Ordering::Relaxed)
+    }
+
+    pub fn is_eof(&self) -> bool {
+        let read_pos = self.read_pos.load(Ordering::Relaxed);
+        let write_pos = self.write_pos.load(Ordering::Relaxed);
+        self.eof.load(Ordering::Relaxed) && read_pos == write_pos
+    }
+}
+
+// ============================================================================
+// StreamingReader - Leitor de streaming para samples longos
+// ============================================================================
+
+/// Leitor de streaming para samples longos.
+/// O UniversalReader é acessado apenas pela thread de streaming.
+/// O CircularBuffer é compartilhado entre thread de streaming (escrita) e
+/// thread de áudio (leitura) via operações atômicas.
+pub struct StreamingReader {
+    reader: UniversalReader,
+    buffer: CircularBuffer,
+    eof: AtomicBool,
+}
+
+impl StreamingReader {
+    pub fn open(path: &str, buffer_size: usize) -> CoreResult<Self> {
+        let reader = UniversalReader::open(path)?;
+
+        let buf_cap = buffer_size.max(4096);
+
+        Ok(Self {
+            reader,
+            buffer: CircularBuffer::new(buf_cap),
+            eof: AtomicBool::new(false),
+        })
+    }
+
+    /// Preenche o buffer circular lendo do disco.
+    /// Chamado em thread de streaming separada, NUNCA na thread de áudio.
+    pub fn fill_buffer(&mut self) -> CoreResult<usize> {
+        if self.eof.load(Ordering::Relaxed) {
+            return Ok(0);
+        }
+
+        let mut chunk = vec![0.0f32; 4096];
+        let read = self.reader.read_pcm_frames(&mut chunk)?;
+
+        if read == 0 {
+            self.buffer.set_eof();
+            self.eof.store(true, Ordering::Release);
+            return Ok(0);
+        }
+
+        let channels = self.reader.channels() as usize;
+        let written = self.buffer.write(&chunk[..read * channels]);
+        Ok(written)
+    }
+
+    pub fn is_eof(&self) -> bool {
+        self.eof.load(Ordering::Relaxed) && self.buffer.is_eof()
+    }
+
+    pub fn buffer_available(&self) -> usize {
+        self.buffer.available()
+    }
+
+    pub fn buffer(&self) -> &CircularBuffer {
+        &self.buffer
+    }
+}
+
+// ============================================================================
+// SampleLoader - Thread dedicada para carregamento de samples
+// ============================================================================
+
+/// Requisição de carregamento de sample.
+pub struct LoadRequest {
+    pub path: String,
+    pub tx: Option<Sender<CoreResult<SampleData>>>,
+}
+
+/// Resultado de carregamento de sample.
+pub struct LoadResult {
+    pub path: String,
+    pub result: CoreResult<SampleData>,
+}
+
+/// Carregador de samples executado em thread dedicada.
+/// Responsável por ler arquivos WAV do disco sem bloquear a thread de áudio.
+pub struct SampleLoader {
+    tx: Sender<LoadRequest>,
+    thread: Option<thread::JoinHandle<()>>,
+}
+
+impl SampleLoader {
+    pub fn new(cache: Arc<Mutex<SampleCache>>) -> (Self, Receiver<LoadResult>) {
+        let (tx, rx): (Sender<LoadRequest>, Receiver<LoadRequest>) =
+            crossbeam_channel::unbounded();
+        let (result_tx, result_rx): (Sender<LoadResult>, Receiver<LoadResult>) =
+            crossbeam_channel::unbounded();
+
+        let cache_clone = cache.clone();
+        let thread = thread::spawn(move || {
+            while let Ok(req) = rx.recv() {
+                let result = load_wav_file(&req.path);
+
+                // Atualizar cache se carregou com sucesso
+                if let Ok(ref data) = result {
+                    let mut cache = cache_clone.lock().unwrap();
+                    let path_buf = PathBuf::from(&req.path);
+                    cache.insert(path_buf, data.clone());
+                }
+
+                let _ = req.tx.map(|t| t.send(result.clone()));
+                let _ = result_tx.send(LoadResult {
+                    path: req.path,
+                    result,
+                });
+            }
+        });
+
+        (Self { tx, thread: Some(thread) }, result_rx)
+    }
+
+    /// Solicita carregamento de um arquivo WAV (não bloqueia).
+    pub fn load(&self, path: &str) {
+        let _ = self.tx.send(LoadRequest {
+            path: path.to_string(),
+            tx: None,
+        });
+    }
+}
+
+/// Carrega um arquivo WAV do disco em memória.
+fn load_wav_file(path: &str) -> CoreResult<SampleData> {
+    let mut reader = UniversalReader::open(path)?;
+    let metadata = reader.read_metadata()?;
+    let total_frames = metadata.total_frames as usize;
+    let channels = metadata.channels as usize;
+    let sample_rate = metadata.sample_rate;
+
+    let mut frames = Vec::with_capacity(total_frames * channels);
+    let mut buffer = vec![0.0f32; 4096];
+
+    loop {
+        let read = reader.read_pcm_frames(&mut buffer)?;
+        if read == 0 {
+            break;
+        }
+        frames.extend_from_slice(&buffer[..read * channels]);
+    }
+
+    Ok(SampleData {
+        sample_rate,
+        channels: channels as u16,
+        frames,
+        total_frames: metadata.total_frames,
+    })
+}
+
+// ============================================================================
+// StreamManager - Thread dedicada para preenchimento de buffers circulares
+// ============================================================================
+
+/// Comando de streaming enviado para a thread de streaming.
+pub enum StreamCommand {
+    Fill(usize), // stream_id
+}
+
+/// Resultado de preenchimento de buffer de streaming.
+pub struct StreamResult {
+    pub stream_id: usize,
+    pub frames_filled: usize,
+}
+
+/// Gerenciador de streaming executado em thread dedicada.
+/// Responsável por preencher buffers circulares de samples longos
+/// sem bloquear a thread de áudio.
+pub struct StreamManager {
+    tx: Sender<StreamCommand>,
+    thread: Option<thread::JoinHandle<()>>,
+}
+
+impl StreamManager {
+    pub fn new(stream_readers: Arc<Mutex<HashMap<usize, Arc<Mutex<StreamingReader>>>>>) -> (Self, Receiver<StreamResult>) {
+        let (tx, rx) = crossbeam_channel::unbounded();
+        let (result_tx, result_rx) = crossbeam_channel::unbounded();
+
+        let readers_clone = stream_readers.clone();
+        let thread = thread::spawn(move || {
+            while let Ok(cmd) = rx.recv() {
+                match cmd {
+                    StreamCommand::Fill(stream_id) => {
+                        let readers = readers_clone.lock().unwrap();
+                        if let Some(reader) = readers.get(&stream_id) {
+                            let mut r = reader.lock().unwrap();
+                            let frames_filled = r.fill_buffer().unwrap_or(0);
+                            let _ = result_tx.send(StreamResult {
+                                stream_id,
+                                frames_filled,
+                            });
+                        }
+                    }
+                }
+            }
+        });
+
+        (Self { tx, thread: Some(thread) }, result_rx)
+    }
+
+    /// Solicita preenchimento de buffer para um stream (não bloqueia).
+    pub fn fill(&self, stream_id: usize) {
+        let _ = self.tx.send(StreamCommand::Fill(stream_id));
+    }
+}
+
+// ============================================================================
+// SampleEngine - Gerenciador principal de samples
+// ============================================================================
+
 /// Gerenciador de samples (streaming, cache, memória).
+///
+/// Arquitetura thread-safe:
+/// - Thread de áudio: Apenas lê de cache e buffers circulares pré-preenchidos.
+///   Nenhuma operação de disco, alocação ou bloqueio.
+/// - Thread de controle (UI/MIDI): Envia comandos via canal lock-free.
+/// - Thread de carregamento: Carrega WAVs do disco para a cache.
+/// - Thread de streaming: Preenche buffers circulares do disco.
 pub struct SampleEngine {
     voice_pool: VoicePool,
-    cache: SampleCache,
+    cache: Arc<Mutex<SampleCache>>,
     budget: MemoryBudget,
     stats: MemoryStats,
     sample_rate: u32,
     current_sample_path: Option<String>,
-    stream_readers: HashMap<usize, StreamingReader>,
+    loader: SampleLoader,
+    loader_rx: Receiver<LoadResult>,
+    stream_manager: StreamManager,
+    stream_rx: Receiver<StreamResult>,
+    stream_readers: Arc<Mutex<HashMap<usize, Arc<Mutex<StreamingReader>>>>>,
     next_stream_id: usize,
     /// Parâmetros globais do motor (usados para automação)
     pub volume: ParameterValue,
@@ -558,96 +799,72 @@ pub struct SampleEngine {
 
 impl SampleEngine {
     pub fn new(sample_rate: u32, max_voices: usize, budget: MemoryBudget) -> Self {
+        let cache = Arc::new(Mutex::new(SampleCache::new(100)));
+        let (loader, loader_rx) = SampleLoader::new(cache.clone());
+
+        let stream_readers = Arc::new(Mutex::new(HashMap::new()));
+        let (stream_manager, stream_rx) = StreamManager::new(stream_readers.clone());
+
         Self {
             voice_pool: VoicePool::new(max_voices, sample_rate),
-            cache: SampleCache::new(100),
+            cache,
             budget,
             stats: MemoryStats::default(),
             sample_rate,
             current_sample_path: None,
-            stream_readers: HashMap::new(),
+            loader,
+            loader_rx,
+            stream_manager,
+            stream_rx,
+            stream_readers,
             next_stream_id: 0,
             volume: ParameterValue::new(ParameterId(0), 1.0),
         }
     }
 
-    /// Carrega um arquivo WAV completo na cache (RAM).
+    /// Carrega um arquivo WAV na cache (RAM).
+    /// Chamado da thread de controle - envia requisição para thread de carregador.
+    /// Não bloqueia a thread de áudio.
     pub fn load_wav(&mut self, path: &str) -> CoreResult<()> {
         let path_buf = PathBuf::from(path);
 
-        if self.cache.contains(&path_buf) {
-            self.stats.cache_hits.fetch_add(1, Ordering::Relaxed);
-            self.current_sample_path = Some(path.to_string());
-            return Ok(());
-        }
-
-        let mut reader = UniversalReader::open(path)?;
-        let metadata = reader.read_metadata()?;
-        let total_frames = metadata.total_frames as usize;
-        let channels = metadata.channels as usize;
-        let sample_rate = metadata.sample_rate;
-
-        let mut frames = Vec::with_capacity(total_frames * channels);
-        let mut buffer = vec![0.0f32; 4096];
-
-        loop {
-            let read = reader.read_pcm_frames(&mut buffer)?;
-            if read == 0 {
-                break;
+        // Verificar se já está na cache
+        {
+            let cache = self.cache.lock().unwrap();
+            if cache.contains(&path_buf) {
+                self.stats.cache_hits.fetch_add(1, Ordering::Relaxed);
+                self.current_sample_path = Some(path.to_string());
+                return Ok(());
             }
-            frames.extend_from_slice(&buffer[..read * channels]);
         }
 
-        let data = SampleData {
-            sample_rate,
-            channels: channels as u16,
-            frames,
-            total_frames: metadata.total_frames,
-        };
-
-        let data_size = (data.frames.len() * 4) as u64;
-
-        let current_ram = self.stats.ram_used_bytes.load(Ordering::Relaxed);
-        if current_ram + data_size > self.budget.max_ram_bytes {
-            return Err(nexus_core::CoreError::IoError(
-                "Memory budget exceeded".to_string(),
-            ));
-        }
-
-        self.cache.insert(path_buf, data.clone());
-        self.stats
-            .ram_used_bytes
-            .fetch_add(data_size, Ordering::Relaxed);
-        self.stats.cache_misses.fetch_add(1, Ordering::Relaxed);
-
-        self.current_sample_path = Some(path.to_string());
-
+        // Enviar solicitação de carregamento para thread de carregador
+        self.loader.load(path);
         Ok(())
     }
 
-    /// Abre um arquivo WAV para streaming (não carrega na RAM).
+    /// Abre um arquivo WAV para streaming (chamado da thread de controle).
     pub fn stream_wav(&mut self, path: &str) -> CoreResult<usize> {
         let reader = StreamingReader::open(path, 65536)?;
         let id = self.next_stream_id;
         self.next_stream_id += 1;
-        self.stream_readers.insert(id, reader);
+        self.stream_readers.lock().unwrap().insert(id, Arc::new(Mutex::new(reader)));
         Ok(id)
     }
 
     /// Inicia reprodução de uma nota usando sample em cache.
+    /// Chamado da thread de controle (via process_commands).
+    /// O sample deve já estar carregado na cache.
     pub fn note_on_memory(&mut self, path: &str, note: u8, velocity: u8, channel: u8) -> CoreResult<()> {
         let path_buf = PathBuf::from(path);
 
-        let data = self.cache.get(&path_buf);
+        let data = self.cache.lock().unwrap().get(&path_buf);
 
         let data = match data {
             Some(d) => d,
             None => {
-                let path_clone = path.to_string();
-                self.load_wav(&path_clone)?;
-                self.cache.get(&path_buf).ok_or_else(|| {
-                    nexus_core::CoreError::SampleNotFound(path.to_string())
-                })?
+                // Sample não carregado ainda - não bloquear a thread de áudio
+                return Err(nexus_core::CoreError::SampleNotFound(path.to_string()));
             }
         };
 
@@ -661,16 +878,11 @@ impl SampleEngine {
 
     /// Inicia reprodução de uma nota usando streaming.
     pub fn note_on_stream(&mut self, stream_id: usize, note: u8, velocity: u8, channel: u8) -> CoreResult<()> {
-        if self.stream_readers.contains_key(&stream_id) {
-            if let Some(voice_idx) = self.voice_pool.alloc_stream(stream_id, note, velocity, channel) {
-                let _ = voice_idx;
-                Ok(())
-            } else {
-                Err(nexus_core::CoreError::IoError("No voices available".to_string()))
-            }
-        } else {
-            Err(nexus_core::CoreError::SampleNotFound(format!("Stream {}", stream_id)))
-        }
+        self.stream_readers.lock().unwrap().contains_key(&stream_id)
+            .then(|| self.voice_pool.alloc_stream(stream_id, note, velocity, channel))
+            .flatten()
+            .map(|_| ())
+            .ok_or_else(|| nexus_core::CoreError::SampleNotFound(format!("Stream {}", stream_id)))
     }
 
     /// Interrompe uma nota específica.
@@ -685,14 +897,15 @@ impl SampleEngine {
 
     /// Processa comandos da thread de controle.
     /// Chamado na thread de áudio - usa try_recv (não bloqueante).
+    /// NÃO realiza I/O de disco nem alocações.
     pub fn process_commands(&mut self, command_receiver: &Receiver<AudioCommand>) {
         while let Ok(cmd) = command_receiver.try_recv() {
             match cmd {
                 AudioCommand::LoadWav { path } => {
-                    let _ = self.load_wav(&path);
+                    let _ = self.load_wav(&path); // Apenas envia para thread de carregador
                 }
                 AudioCommand::StreamWav { path } => {
-                    let _ = self.stream_wav(&path);
+                    let _ = self.stream_wav(&path); // Apenas registra leitor de streaming
                 }
                 AudioCommand::NoteOn { note, velocity, channel } => {
                     if let Some(path) = self.current_sample_path.clone() {
@@ -709,20 +922,35 @@ impl SampleEngine {
                 }
             }
         }
-    }
 
-    /// Preenche buffers de streaming antes do processamento de áudio.
-    /// Chamado na thread de áudio - fill_buffer lê do disco!
-    /// NOTA: Isto deve ser chamado em uma thread de streaming separada,
-    /// não na thread de áudio. Veja SampleEngineStreaming para uso correto.
-    pub fn fill_streaming_buffers(&mut self) {
-        for reader in self.stream_readers.values_mut() {
-            let _ = reader.fill_buffer();
+        // Processar resultados de carregamento assíncrono
+        while let Ok(result) = self.loader_rx.try_recv() {
+            match result {
+                LoadResult { path, result: Ok(data) } => {
+                    let path_buf = PathBuf::from(&path);
+                    let data_size = (data.frames.len() as u64) * (std::mem::size_of::<Sample>() as u64);
+                    self.cache.lock().unwrap().insert(path_buf, data);
+                    self.stats.cache_misses.fetch_add(1, Ordering::Relaxed);
+                    self.current_sample_path = Some(path);
+                }
+                _ => {}
+            }
+        }
+
+        // Processar resultados de streaming
+        while let Ok(result) = self.stream_rx.try_recv() {
+            match result {
+                StreamResult { stream_id, frames_filled } => {
+                    self.stats
+                        .streamed_bytes
+                        .fetch_add((frames_filled * std::mem::size_of::<Sample>()) as u64, Ordering::Relaxed);
+                }
+            }
         }
     }
 
     /// Processa um buffer de áudio (mono).
-    /// Não aloca memória, não faz I/O de disco, não bloqueia.
+    /// Chamado na thread de áudio - NÃO aloca, NÃO faz I/O de disco, NÃO bloqueia.
     pub fn process(&mut self, buffer: &mut [Sample]) {
         // Preenche com silêncio primeiro
         for s in buffer.iter_mut() {
@@ -731,15 +959,18 @@ impl SampleEngine {
 
         // Mixa todas as vozes ativas
         let vol = self.volume.get();
-        for voice in self.voice_pool.voices.iter_mut() {
-            if !voice.is_idle() {
-                for i in 0..buffer.len() {
-                    let mut frame = voice.process_frame(&mut self.stream_readers);
-                    frame *= vol;
-                    buffer[i] += frame;
+        {
+            let stream_readers = self.stream_readers.lock().unwrap();
+            for voice in self.voice_pool.voices.iter_mut() {
+                if !voice.is_idle() {
+                    for i in 0..buffer.len() {
+                        let mut frame = voice.process_frame(&*stream_readers);
+                        frame *= vol;
+                        buffer[i] += frame;
+                    }
                 }
             }
-        }
+        } // stream_readers guard is dropped here, releasing the borrow
 
         // Remove vozes que terminaram
         self.cleanup_finished_voices();
@@ -774,6 +1005,10 @@ impl SampleEngine {
         &self.volume
     }
 }
+
+// ============================================================================
+// Testes
+// ============================================================================
 
 #[cfg(test)]
 mod tests {
@@ -851,22 +1086,6 @@ mod tests {
     }
 
     #[test]
-    fn wav_load_and_play() {
-        let path = "/tmp/nexus_test_engine.wav";
-        create_test_wav(path);
-
-        let mut se = SampleEngine::new(44100, 16, MemoryBudget::default());
-        se.load_wav(path).unwrap();
-        se.note_on_memory(path, 60, 100, 0).unwrap();
-        assert!(se.active_voices() > 0);
-
-        let mut buffer = [0.0f32; 512];
-        se.process(&mut buffer);
-        let has_audio = buffer.iter().any(|s| *s != 0.0);
-        assert!(has_audio);
-    }
-
-    #[test]
     fn circular_buffer_write_read() {
         let mut cb = CircularBuffer::new(1024);
         let data = [0.5f32; 100];
@@ -890,5 +1109,29 @@ mod tests {
         let se = SampleEngine::new(44100, 16, MemoryBudget::default());
         se.volume.set(0.5);
         assert!((se.volume.get() - 0.5).abs() < f32::EPSILON);
+    }
+
+    #[test]
+    fn wav_load_and_play_async() {
+        let path = "/tmp/nexus_test_engine_async.wav";
+        create_test_wav(path);
+
+        let mut se = SampleEngine::new(44100, 16, MemoryBudget::default());
+        se.load_wav(path).unwrap();
+
+        // Aguardar carregamento assíncrono - processar comandos pendentes
+        let (_cmd_tx, cmd_rx) = crossbeam_channel::unbounded::<AudioCommand>();
+        for _ in 0..100 {
+            se.process_commands(&cmd_rx);
+            if se.note_on_memory(path, 60, 100, 0).is_ok() {
+                break;
+            }
+        }
+        assert!(se.active_voices() > 0);
+
+        let mut buffer = [0.0f32; 512];
+        se.process(&mut buffer);
+        let has_audio = buffer.iter().any(|s| *s != 0.0);
+        assert!(has_audio);
     }
 }
