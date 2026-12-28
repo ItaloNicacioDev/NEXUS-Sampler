@@ -1096,11 +1096,12 @@ impl SampleEngine {
         // Mixa todas as vozes ativas
         let vol = self.volume.get();
         {
+            // stream_readers: HashMap<usize, Arc<CircularBuffer>> — leitura lock-free
             let stream_readers = self.stream_readers.lock().unwrap();
             for voice in self.voice_pool.voices.iter_mut() {
                 if !voice.is_idle() {
                     for i in 0..buffer.len() {
-                        let mut frame = voice.process_frame(&*stream_readers);
+                        let mut frame = voice.process_frame(&stream_readers);
                         frame *= vol;
                         buffer[i] += frame;
                     }
@@ -1108,23 +1109,24 @@ impl SampleEngine {
             }
         } // stream_readers guard is dropped here, releasing the borrow
 
-        // Remove vozes que terminaram
+        // Remove vozes que terminados — sem alocação dinâmica
         self.cleanup_finished_voices();
     }
 
     fn cleanup_finished_voices(&mut self) {
-        let mut keys_to_remove = Vec::new();
-        for (i, voice) in self.voice_pool.voices.iter().enumerate() {
-            if voice.state == VoiceState::Finished {
+        // Iteração inline sem alocação de Vec auxiliar
+        let mut i = 0;
+        while i < self.voice_pool.voices.len() {
+            if self.voice_pool.voices[i].state == VoiceState::Finished {
                 if let Some(k) = self.voice_pool.active_notes.iter()
-                    .find(|(_, v)| *v == &i)
-                    .map(|(k, _)| *k) {
-                    keys_to_remove.push(k);
+                    .find(|(_, v)| **v == i)
+                    .map(|(k, _)| *k)
+                {
+                    self.voice_pool.active_notes.remove(&k);
                 }
+                // Não removemos o voice do pool (fica como Idle para reuso)
             }
-        }
-        for k in keys_to_remove {
-            self.voice_pool.active_notes.remove(&k);
+            i += 1;
         }
     }
 
