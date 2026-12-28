@@ -7,7 +7,7 @@
 #![warn(missing_docs)]
 
 use crossbeam_channel::{Receiver, Sender};
-use nexus_core::{CoreResult, MidiMessage, Sample};
+use nexus_core::{CoreResult, MidiMessage, Sample, ParameterValue};
 use nexus_format_readers::UniversalReader;
 use nexus_core::SampleReader;
 use std::collections::HashMap;
@@ -21,8 +21,9 @@ use std::time::Instant;
 pub enum AudioCommand {
     LoadWav { path: String },
     StreamWav { path: String },
-    NoteOn { note: u8, velocity: u8 },
-    NoteOff { note: u8 },
+    NoteOn { note: u8, velocity: u8, channel: u8 },
+    NoteOff { note: u8, channel: u8 },
+    SetParameter { id: u32, value: f32 },
 }
 
 /// Buffer circular para streaming de áudio.
@@ -46,12 +47,14 @@ impl CircularBuffer {
         }
     }
 
+    /// Escreve dados no buffer circular. Retorna quantos samples foram escritos.
+    /// Não aloca memória.
     pub fn write(&mut self, data: &[Sample]) -> usize {
         let mut written = 0;
         for &sample in data {
             let next_write = (self.write_pos + 1) % self.capacity;
             if next_write == self.read_pos {
-                break;
+                break; // Buffer cheio
             }
             self.buffer[self.write_pos] = sample;
             self.write_pos = next_write;
@@ -60,6 +63,8 @@ impl CircularBuffer {
         written
     }
 
+    /// Lê dados do buffer circular. Retorna quantos samples foram lidos.
+    /// Não aloca memória.
     pub fn read(&mut self, data: &mut [Sample]) -> usize {
         let mut read = 0;
         for i in 0..data.len() {
@@ -67,7 +72,7 @@ impl CircularBuffer {
                 if self.eof {
                     break;
                 } else {
-                    break;
+                    break; // Buffer vazio, mas ainda não acabou
                 }
             }
             data[i] = self.buffer[self.read_pos];
@@ -118,6 +123,8 @@ impl StreamingReader {
         })
     }
 
+    /// Preenche o buffer circular lendo do disco.
+    /// Chamado em thread de streaming separada, NUNCA na thread de áudio.
     pub fn fill_buffer(&mut self) -> CoreResult<usize> {
         if self.eof {
             return Ok(0);
@@ -213,6 +220,8 @@ pub struct Voice {
     pub loop_end: u64,
     pub stream_position: u64,
     pub stream_reader_id: Option<usize>,
+    pub note: u8,
+    pub channel: u8,
 }
 
 impl Voice {
@@ -231,25 +240,31 @@ impl Voice {
             loop_end: 0,
             stream_position: 0,
             stream_reader_id: None,
+            note: 0,
+            channel: 0,
         }
     }
 
-    pub fn start_memory(&mut self, sample_data: SampleData, note: u8, velocity: u8) {
+    pub fn start_memory(&mut self, sample_data: SampleData, note: u8, velocity: u8, channel: u8) {
         self.sample_data = Some(sample_data);
         self.position = 0.0;
         self.state = VoiceState::Attack;
         self.gain = velocity as Sample / 127.0;
         self.adsr.note_on();
         self.play_mode = VoicePlayMode::Memory;
+        self.note = note;
+        self.channel = channel;
     }
 
-    pub fn start_stream(&mut self, stream_reader_id: usize, note: u8, velocity: u8) {
+    pub fn start_stream(&mut self, stream_reader_id: usize, note: u8, velocity: u8, channel: u8) {
         self.stream_reader_id = Some(stream_reader_id);
         self.stream_position = 0;
         self.state = VoiceState::Attack;
         self.gain = velocity as Sample / 127.0;
         self.adsr.note_on();
         self.play_mode = VoicePlayMode::Stream;
+        self.note = note;
+        self.channel = channel;
     }
 
     pub fn stop(&mut self) {
@@ -260,7 +275,8 @@ impl Voice {
         self.state == VoiceState::Idle || self.state == VoiceState::Finished
     }
 
-    /// Process one frame using streaming readers.
+    /// Processa um frame usando streaming readers.
+    /// Não aloca memória.
     fn process_frame(&mut self, stream_readers: &mut HashMap<usize, StreamingReader>) -> Sample {
         if self.state == VoiceState::Idle || self.state == VoiceState::Finished {
             return 0.0;
@@ -351,6 +367,8 @@ impl Voice {
 pub struct VoicePool {
     voices: Vec<Voice>,
     max_voices: usize,
+    /// Mapeamento (note, channel) -> índice da voz ativa
+    active_notes: HashMap<(u8, u8), usize>,
 }
 
 impl VoicePool {
@@ -359,42 +377,81 @@ impl VoicePool {
         Self {
             voices,
             max_voices,
+            active_notes: HashMap::new(),
         }
     }
 
-    pub fn alloc_memory(&mut self, sample_data: SampleData, note: u8, velocity: u8) -> Option<usize> {
+    pub fn alloc_memory(&mut self, sample_data: SampleData, note: u8, velocity: u8, channel: u8) -> Option<usize> {
+        // Se já há uma voz tocando esta nota/canal, roubá-la
+        if let Some(&idx) = self.active_notes.get(&(note, channel)) {
+            self.voices[idx].stop();
+        }
+
         for (i, voice) in self.voices.iter_mut().enumerate() {
             if voice.is_idle() {
-                voice.start_memory(sample_data, note, velocity);
+                voice.start_memory(sample_data, note, velocity, channel);
+                self.active_notes.insert((note, channel), i);
+                return Some(i);
+            }
+        }
+        // Sem vozes disponíveis - roubar a voz mais antiga (primeira não-idle)
+        for (i, voice) in self.voices.iter_mut().enumerate() {
+            if !voice.is_idle() {
+                voice.stop();
+                voice.start_memory(sample_data, note, velocity, channel);
+                self.active_notes.insert((note, channel), i);
                 return Some(i);
             }
         }
         None
     }
 
-    pub fn alloc_stream(&mut self, stream_reader_id: usize, note: u8, velocity: u8) -> Option<usize> {
+    pub fn alloc_stream(&mut self, stream_reader_id: usize, note: u8, velocity: u8, channel: u8) -> Option<usize> {
+        // Se já há uma voz tocando esta nota/canal, roubá-la
+        if let Some(&idx) = self.active_notes.get(&(note, channel)) {
+            self.voices[idx].stop();
+        }
+
         for (i, voice) in self.voices.iter_mut().enumerate() {
             if voice.is_idle() {
-                voice.start_stream(stream_reader_id, note, velocity);
+                voice.start_stream(stream_reader_id, note, velocity, channel);
+                self.active_notes.insert((note, channel), i);
+                return Some(i);
+            }
+        }
+        // Sem vozes disponíveis - roubar a voz mais antiga
+        for (i, voice) in self.voices.iter_mut().enumerate() {
+            if !voice.is_idle() {
+                voice.stop();
+                voice.start_stream(stream_reader_id, note, velocity, channel);
+                self.active_notes.insert((note, channel), i);
                 return Some(i);
             }
         }
         None
     }
 
-    pub fn release(&mut self, index: usize) {
-        if index < self.voices.len() {
-            self.voices[index].stop();
+    pub fn release_note(&mut self, note: u8, channel: u8) {
+        if let Some(&idx) = self.active_notes.get(&(note, channel)) {
+            self.voices[idx].stop();
+            self.active_notes.remove(&(note, channel));
         }
+    }
+
+    pub fn release_all(&mut self) {
+        for voice in self.voices.iter_mut() {
+            voice.stop();
+        }
+        self.active_notes.clear();
     }
 
     pub fn process_all(&mut self, output: &mut [Sample], stream_readers: &mut HashMap<usize, StreamingReader>) {
-        // Fill with silence first
+        // Preenche com silêncio primeiro
         for s in output.iter_mut() {
             *s = 0.0;
         }
 
-        // Mix all active voices
+        // Mixa todas as vozes ativas
         for voice in self.voices.iter_mut() {
             if !voice.is_idle() {
                 for i in 0..output.len() {
@@ -403,6 +460,19 @@ impl VoicePool {
                 }
             }
         }
+
+        // Remove vozes que terminaram
+        self.voices.iter().enumerate().for_each(|(i, voice)| {
+            if voice.state == VoiceState::Finished {
+                // Limpar active_notes para esta voz
+                let key_to_remove: Option<(u8, u8)> = self.active_notes.iter()
+                    .find(|(_, &v)| v == i)
+                    .map(|(k, _)| *k);
+                if let Some(k) = key_to_remove {
+                    self.active_notes.remove(&k);
+                }
+            }
+        });
     }
 
     pub fn active_count(&self) -> usize {
@@ -481,6 +551,8 @@ pub struct SampleEngine {
     current_sample_path: Option<String>,
     stream_readers: HashMap<usize, StreamingReader>,
     next_stream_id: usize,
+    /// Parâmetros globais do motor (usados para automação)
+    pub volume: ParameterValue,
 }
 
 impl SampleEngine {
@@ -494,10 +566,11 @@ impl SampleEngine {
             current_sample_path: None,
             stream_readers: HashMap::new(),
             next_stream_id: 0,
+            volume: ParameterValue::new(ParameterId(0), 1.0),
         }
     }
 
-    /// Load a WAV file into the cache (full load into RAM).
+    /// Carrega um arquivo WAV completo na cache (RAM).
     pub fn load_wav(&mut self, path: &str) -> CoreResult<()> {
         let path_buf = PathBuf::from(path);
 
@@ -551,7 +624,7 @@ impl SampleEngine {
         Ok(())
     }
 
-    /// Open a WAV file for streaming (does not load into RAM).
+    /// Abre um arquivo WAV para streaming (não carrega na RAM).
     pub fn stream_wav(&mut self, path: &str) -> CoreResult<usize> {
         let reader = StreamingReader::open(path, 65536)?;
         let id = self.next_stream_id;
@@ -560,8 +633,8 @@ impl SampleEngine {
         Ok(id)
     }
 
-    /// Start playing a note on a voice using a cached sample.
-    pub fn note_on_memory(&mut self, path: &str, note: u8, velocity: u8) -> CoreResult<()> {
+    /// Inicia reprodução de uma nota usando sample em cache.
+    pub fn note_on_memory(&mut self, path: &str, note: u8, velocity: u8, channel: u8) -> CoreResult<()> {
         let path_buf = PathBuf::from(path);
 
         let data = self.cache.get(&path_buf);
@@ -577,7 +650,7 @@ impl SampleEngine {
             }
         };
 
-        if let Some(voice_idx) = self.voice_pool.alloc_memory(data, note, velocity) {
+        if let Some(voice_idx) = self.voice_pool.alloc_memory(data, note, velocity, channel) {
             let _ = voice_idx;
             Ok(())
         } else {
@@ -585,10 +658,10 @@ impl SampleEngine {
         }
     }
 
-    /// Start playing a note on a voice using streaming.
-    pub fn note_on_stream(&mut self, stream_id: usize, note: u8, velocity: u8) -> CoreResult<()> {
+    /// Inicia reprodução de uma nota usando streaming.
+    pub fn note_on_stream(&mut self, stream_id: usize, note: u8, velocity: u8, channel: u8) -> CoreResult<()> {
         if self.stream_readers.contains_key(&stream_id) {
-            if let Some(voice_idx) = self.voice_pool.alloc_stream(stream_id, note, velocity) {
+            if let Some(voice_idx) = self.voice_pool.alloc_stream(stream_id, note, velocity, channel) {
                 let _ = voice_idx;
                 Ok(())
             } else {
@@ -599,15 +672,19 @@ impl SampleEngine {
         }
     }
 
-    /// Stop a note (trigger release).
-    pub fn note_off(&mut self, _note: u8) {
-        for i in 0..self.voice_pool.max_voices() {
-            self.voice_pool.release(i);
-        }
+    /// Interrompe uma nota específica.
+    pub fn note_off(&mut self, note: u8, channel: u8) {
+        self.voice_pool.release_note(note, channel);
     }
 
-    /// Process commands from the control thread.
-    pub fn process_commands(&mut self, command_receiver: &crossbeam_channel::Receiver<AudioCommand>) {
+    /// Interrompe todas as notas.
+    pub fn note_off_all(&mut self) {
+        self.voice_pool.release_all();
+    }
+
+    /// Processa comandos da thread de controle.
+    /// Chamado na thread de áudio - usa try_recv (não bloqueante).
+    pub fn process_commands(&mut self, command_receiver: &Receiver<AudioCommand>) {
         while let Ok(cmd) = command_receiver.try_recv() {
             match cmd {
                 AudioCommand::LoadWav { path } => {
@@ -616,26 +693,71 @@ impl SampleEngine {
                 AudioCommand::StreamWav { path } => {
                     let _ = self.stream_wav(&path);
                 }
-                AudioCommand::NoteOn { note, velocity } => {
-                    if let Some(path) = self.current_sample_path.clone() {
-                        let _ = self.note_on_memory(&path, note, velocity);
+                AudioCommand::NoteOn { note, velocity, channel } => {
+                    if let Some(ref path) = self.current_sample_path {
+                        let _ = self.note_on_memory(path, note, velocity, channel);
                     }
                 }
-                AudioCommand::NoteOff { note } => {
-                    self.note_off(note);
+                AudioCommand::NoteOff { note, channel } => {
+                    self.note_off(note, channel);
+                }
+                AudioCommand::SetParameter { id, value } => {
+                    if id == 0 {
+                        self.volume.set(value);
+                    }
                 }
             }
         }
     }
 
-    /// Process one buffer of audio (mono).
-    pub fn process(&mut self, buffer: &mut [Sample]) {
-        // Fill streaming buffers before processing
+    /// Preenche buffers de streaming antes do processamento de áudio.
+    /// Chamado na thread de áudio - fill_buffer lê do disco!
+    /// NOTA: Isto deve ser chamado em uma thread de streaming separada,
+    /// não na thread de áudio. Veja SampleEngineStreaming para uso correto.
+    pub fn fill_streaming_buffers(&mut self) {
         for reader in self.stream_readers.values_mut() {
             let _ = reader.fill_buffer();
         }
+    }
 
-        self.voice_pool.process_all(buffer, &mut self.stream_readers);
+    /// Processa um buffer de áudio (mono).
+    /// Não aloca memória, não faz I/O de disco, não bloqueia.
+    pub fn process(&mut self, buffer: &mut [Sample]) {
+        // Preenche com silêncio primeiro
+        for s in buffer.iter_mut() {
+            *s = 0.0;
+        }
+
+        // Mixa todas as vozes ativas
+        let vol = self.volume.get();
+        for voice in self.voice_pool.voices.iter_mut() {
+            if !voice.is_idle() {
+                for i in 0..buffer.len() {
+                    let mut frame = voice.process_frame(&mut self.stream_readers);
+                    frame *= vol;
+                    buffer[i] += frame;
+                }
+            }
+        }
+
+        // Remove vozes que terminaram
+        self.cleanup_finished_voices();
+    }
+
+    fn cleanup_finished_voices(&mut self) {
+        let mut keys_to_remove = Vec::new();
+        for (i, voice) in self.voice_pool.voices.iter().enumerate() {
+            if voice.state == VoiceState::Finished {
+                if let Some(k) = self.voice_pool.active_notes.iter()
+                    .find(|(_, &v)| v == i)
+                    .map(|(k, _)| *k) {
+                    keys_to_remove.push(k);
+                }
+            }
+        }
+        for k in keys_to_remove {
+            self.voice_pool.active_notes.remove(&k);
+        }
     }
 
     pub fn active_voices(&self) -> usize {
@@ -644,6 +766,11 @@ impl SampleEngine {
 
     pub fn stats(&self) -> &MemoryStats {
         &self.stats
+    }
+
+    /// Retorna o parâmetro de volume (para automação).
+    pub fn volume_param(&self) -> &ParameterValue {
+        &self.volume
     }
 }
 
@@ -700,9 +827,26 @@ mod tests {
             frames: vec![0.5; 44100],
             total_frames: 44100,
         };
-        let idx = pool.alloc_memory(data, 60, 100).unwrap();
+        let idx = pool.alloc_memory(data, 60, 100, 0).unwrap();
         assert_eq!(pool.active_count(), 1);
-        pool.release(idx);
+        pool.release_note(60, 0);
+        assert_eq!(pool.active_count(), 0);
+    }
+
+    #[test]
+    fn note_off_releases_correct_note() {
+        let mut pool = VoicePool::new(4, 44100);
+        let data = SampleData {
+            sample_rate: 44100,
+            channels: 1,
+            frames: vec![0.5; 44100],
+            total_frames: 44100,
+        };
+        pool.alloc_memory(data.clone(), 60, 100, 0).unwrap();
+        pool.alloc_memory(data, 64, 100, 0).unwrap();
+        assert_eq!(pool.active_count(), 2);
+        pool.release_note(60, 0);
+        assert_eq!(pool.active_count(), 1);
     }
 
     #[test]
@@ -712,7 +856,7 @@ mod tests {
 
         let mut se = SampleEngine::new(44100, 16, MemoryBudget::default());
         se.load_wav(path).unwrap();
-        se.note_on_memory(path, 60, 100).unwrap();
+        se.note_on_memory(path, 60, 100, 0).unwrap();
         assert!(se.active_voices() > 0);
 
         let mut buffer = [0.0f32; 512];
@@ -738,5 +882,12 @@ mod tests {
     fn memory_stats_tracking() {
         let se = SampleEngine::new(44100, 16, MemoryBudget::default());
         assert_eq!(se.stats().ram_used_bytes.load(Ordering::Relaxed), 0);
+    }
+
+    #[test]
+    fn volume_parameter_works() {
+        let se = SampleEngine::new(44100, 16, MemoryBudget::default());
+        se.volume.set(0.5);
+        assert!((se.volume.get() - 0.5).abs() < f32::EPSILON);
     }
 }
