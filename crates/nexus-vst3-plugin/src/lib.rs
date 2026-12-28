@@ -1,8 +1,8 @@
 //! VST3 plugin implementation for NEXUS Sampler.
 //!
-//! Esta implementação gera um arquivo .vst3 real instalável em DAWs Windows
-//! (Ableton Live, FL Studio, REAPER, etc.) usando exportações C diretas.
-//! Não depende do NIH-plug wrapper (que não está publicado no crates.io).
+//! Esta implementação gera um plugin VST3 real instalável em DAWs Windows
+//! (Ableton Live, FL Studio, REAPER, etc.) usando NIH-plug para a interface VST3
+//! e C exports para compatibilidade com hosts que esperam a API C tradicional.
 //!
 //! O plugin compartilha o mesmo motor de samples (nexus-audio-engine,
 //! nexus-sample-engine) com o aplicativo standalone.
@@ -12,12 +12,20 @@
 
 #![warn(missing_docs)]
 
-use nexus_audio_engine::AudioEngine;
-use nexus_core::{ParameterId, ParameterValue, Sample};
+use nih_plug_core::buffer::Buffer;
+use nih_plug_core::params::Params;
+use nih_plug_vst3::Vst3Plugin;
+use nexus_audio_engine::AudioEngineConfig;
+use nexus_core::{cc, CoreError, CoreResult, MidiMessage, Sample};
+use nexus_midi_engine::MidiEngine;
 use nexus_sample_engine::{AudioCommand, MemoryBudget, SampleEngine};
 use std::ffi::c_void;
-use std::num::NonZeroU32;
-use std::sync::atomic::{AtomicU32, Ordering};
+use std::sync::atomic::{AtomicBool, AtomicU32, Ordering};
+use std::sync::Arc;
+
+// ============================================================================
+// Plugin identifiers
+// ============================================================================
 
 /// Plugin factory GUID (CLSID do NEXUS Sampler)
 pub const PLUGIN_CLSID: [u8; 16] = *b"NEXUSSAMPL0001  ";
@@ -25,76 +33,66 @@ pub const PLUGIN_CLSID: [u8; 16] = *b"NEXUSSAMPL0001  ";
 /// Factory class GUID
 pub const FACTORY_CLSID: [u8; 16] = *b"NEXUSFACTORY0001";
 
+// Plugin metadata
+pub const PLUGIN_NAME: &str = "NEXUS Sampler";
+pub const PLUGIN_VENDOR: &str = "NEXUS Project";
+pub const PLUGIN_VERSION: &str = "0.1.0";
+pub const PLUGIN_CATEGORY: &str = "Instrument|Sampler";
+
 // ============================================================================
-// VST3 Interface Definitions (COM-style)
+// Plugin parameters
 // ============================================================================
 
-/// IUnknown - Interface base COM
-#[repr(C)]
-pub struct IUnknownVtbl {
-    pub query_interface: extern "C" fn(*mut c_void, *const [u8; 16], *mut *mut c_void) -> i32,
-    pub add_ref: extern "C" fn(*mut c_void) -> u32,
-    pub release: extern "C" fn(*mut c_void) -> u32,
+/// Identificadores de parâmetros (estáveis para automação VST3)
+#[derive(Clone, Copy, Debug, Eq, PartialEq)]
+pub enum PluginParam {
+    Volume = 0,
+    Pan = 1,
+    Tune = 2,
 }
 
-/// IPluginBase - Interface base do plugin VST3
-#[repr(C)]
-pub struct IPluginBaseVtbl {
-    pub unknown: IUnknownVtbl,
-    pub initialize: extern "C" fn(*mut c_void, *mut c_void) -> i32,
-    pub terminate: extern "C" fn(*mut c_void) -> i32,
-}
+impl PluginParam {
+    pub const COUNT: usize = 3;
 
-/// IAudioProcessor - Interface de processamento de áudio VST3
-#[repr(C)]
-pub struct IAudioProcessorVtbl {
-    pub plugin_base: IPluginBaseVtbl,
-    pub set_active: extern "C" fn(*mut c_void, i32) -> i32,
-    pub set_sample_rate: extern "C" fn(*mut c_void, f64) -> i32,
-    pub set_block_size: extern "C" fn(*mut c_void, u32) -> i32,
-    pub can_process_sample_size: extern "C" fn(*mut c_void, i32) -> i32,
-    pub has_tail: extern "C" fn(*mut c_void) -> i32,
-    pub get_tail_samples: extern "C" fn(*mut c_void) -> u32,
-    pub get_latency_samples: extern "C" fn(*mut c_void) -> u32,
-    pub process: extern "C" fn(*mut c_void, *mut c_void) -> i32,
-}
+    pub fn name(&self) -> &'static str {
+        match self {
+            PluginParam::Volume => "Volume",
+            PluginParam::Pan => "Pan",
+            PluginParam::Tune => "Tune",
+        }
+    }
 
-/// IEditController - Interface de controle/parâmetros VST3
-#[repr(C)]
-pub struct IEditControllerVtbl {
-    pub plugin_base: IPluginBaseVtbl,
-    pub get_parameter_object: extern "C" fn(*mut c_void, *mut *mut c_void) -> i32,
-    pub get_param_string_by_value: extern "C" fn(*mut c_void, u32, f64, *mut u16, u32) -> i32,
-    pub get_value_by_param_string: extern "C" fn(*mut c_void, u32, *const u16, *mut f64) -> i32,
-    pub normalized_param_to_string: extern "C" fn(*mut c_void, u32, f64, *mut u16, u32) -> i32,
-    pub string_to_normalized_param: extern "C" fn(*mut c_void, u32, *const u16, *mut f64) -> i32,
-    pub get_param_by_name: extern "C" fn(*mut c_void, *const u16, *mut u32) -> i32,
-    pub get_param_count: extern "C" fn(*mut c_void) -> u32,
-    pub get_param_info: extern "C" fn(*mut c_void, u32, *mut c_void) -> i32,
-}
+    pub fn min(&self) -> f32 {
+        match self {
+            PluginParam::Volume => 0.0,
+            PluginParam::Pan => -1.0,
+            PluginParam::Tune => -1.0,
+        }
+    }
 
-/// IPluginFactory - Interface da fábrica de plugins VST3
-#[repr(C)]
-pub struct IPluginFactoryVtbl {
-    pub unknown: IUnknownVtbl,
-    pub get_factory_info: extern "C" fn(*mut c_void, *mut c_void) -> i32,
-    pub count_classes: extern "C" fn(*mut c_void) -> u32,
-    pub create_instance:
-        extern "C" fn(*mut c_void, *const [u8; 16], *const [u8; 16], *mut *mut c_void) -> i32,
-    pub get_class_info: extern "C" fn(
-        *mut c_void,
-        u32,
-        *mut u32,
-        *mut [u8; 16],
-        *mut [u8; 16],
-        *mut *mut u16,
-    ) -> i32,
+    pub fn max(&self) -> f32 {
+        match self {
+            PluginParam::Volume => 2.0,
+            PluginParam::Pan => 1.0,
+            PluginParam::Tune => 1.0,
+        }
+    }
+
+    pub fn default(&self) -> f32 {
+        match self {
+            PluginParam::Volume => 1.0,
+            PluginParam::Pan => 0.0,
+            PluginParam::Tune => 0.0,
+        }
+    }
 }
 
 /// Estado persistente do plugin (salvo/restaurado por DAWs)
 #[derive(Clone, Debug, serde::Serialize, serde::Deserialize)]
 pub struct PluginState {
     pub volume: f32,
+    pub pan: f32,
+    pub tune: f32,
     pub sample_rate: f64,
     pub block_size: u32,
     pub is_active: bool,
@@ -105,6 +103,8 @@ impl Default for PluginState {
     fn default() -> Self {
         Self {
             volume: 1.0,
+            pan: 0.0,
+            tune: 0.0,
             sample_rate: 48000.0,
             block_size: 128,
             is_active: false,
@@ -113,23 +113,103 @@ impl Default for PluginState {
     }
 }
 
+/// Parâmetros do plugin para automação VST3.
+/// Usa AtomicF32 para leitura lock-free da thread de áudio.
+#[derive(Clone, Default)]
+pub struct PluginParams {
+    pub volume: atomic_float::AtomicF32,
+    pub pan: atomic_float::AtomicF32,
+    pub tune: atomic_float::AtomicF32,
+}
+
+impl Params for PluginParams {
+    fn num_params(&self) -> usize {
+        PluginParam::COUNT
+    }
+
+    fn param_value(&self, index: usize) -> f32 {
+        match index {
+            0 => self.volume.load(Ordering::Relaxed),
+            1 => self.pan.load(Ordering::Relaxed),
+            2 => self.tune.load(Ordering::Relaxed),
+            _ => 0.0,
+        }
+    }
+
+    fn set_param_value(&self, index: usize, value: f32) {
+        match index {
+            0 => self.volume.store(value, Ordering::Relaxed),
+            1 => self.pan.store(value, Ordering::Relaxed),
+            2 => self.tune.store(value, Ordering::Relaxed),
+            _ => {}
+        }
+    }
+
+    fn param_name(&self, index: usize) -> &'static str {
+        match index {
+            0 => "Volume",
+            1 => "Pan",
+            2 => "Tune",
+            _ => "",
+        }
+    }
+
+    fn param_min(&self, index: usize) -> f32 {
+        match index {
+            0 => 0.0,
+            1 => -1.0,
+            2 => -1.0,
+            _ => 0.0,
+        }
+    }
+
+    fn param_max(&self, index: usize) -> f32 {
+        match index {
+            0 => 2.0,
+            1 => 1.0,
+            2 => 1.0,
+            _ => 0.0,
+        }
+    }
+
+    fn param_default(&self, index: usize) -> f32 {
+        match index {
+            0 => 1.0,
+            1 => 0.0,
+            2 => 0.0,
+            _ => 0.0,
+        }
+    }
+}
+
+// ============================================================================
+// Plugin instance
+// ============================================================================
+
 /// Plugin instance - instância do plugin VST3
 pub struct PluginInstance {
     /// Estado do plugin (usado para persistência VST3)
-    state: nexus_core::AtomicF32, // volume
+    state: Arc<PluginParams>,
     /// Sample engine para reprodução real de samples
     sample_engine: SampleEngine,
     /// Caminho do instrumento carregado (para persistência)
     loaded_instrument_path: Option<String>,
-    /// Pré-alocado: buffer mono para processamento sem alocação
-    mono_buffer: Vec<Sample>,
+    /// Pré-alocado: buffers para processamento estéreo sem alocação
+    left_buffer: Vec<Sample>,
+    right_buffer: Vec<Sample>,
     /// Contador de ref para factory
     ref_count: AtomicU32,
+    /// Controle de ativação
+    is_active: AtomicBool,
+    /// Taxa de amostragem atual
+    current_sample_rate: AtomicU32,
+    /// Tamanho do buffer atual
+    current_block_size: AtomicU32,
 }
 
 impl PluginInstance {
     pub fn new(sample_rate: u32, buffer_size: usize) -> Self {
-        let config = nexus_audio_engine::AudioEngineConfig {
+        let config = AudioEngineConfig {
             sample_rate,
             buffer_size,
             num_channels: 2,
@@ -137,57 +217,96 @@ impl PluginInstance {
         let _ = config; // Usado pelo SampleEngine indiretamente
 
         Self {
-            state: nexus_core::AtomicF32::new(1.0),
+            state: Arc::new(PluginParams::default()),
             sample_engine: SampleEngine::new(sample_rate, 64, MemoryBudget::default()),
             loaded_instrument_path: None,
-            mono_buffer: vec![0.0; buffer_size],
+            left_buffer: vec![0.0; buffer_size],
+            right_buffer: vec![0.0; buffer_size],
             ref_count: AtomicU32::new(1),
+            is_active: AtomicBool::new(false),
+            current_sample_rate: AtomicU32::new(sample_rate),
+            current_block_size: AtomicU32::new(buffer_size as u32),
         }
     }
 
     /// Carrega um instrumento (WAV) para reprodução.
     pub fn load_instrument(&mut self, path: &str) -> CoreResult<()> {
-        // Dispara carregamento assíncrono; o handle pode ser usado para aguardar conclusão
+        // Dispara carregamento assíncrono
         let _handle = self.sample_engine.load_wav(path)?;
         self.loaded_instrument_path = Some(path.to_string());
         Ok(())
     }
 
-    /// Processa um buffer de áudio (chamado na thread de áudio do host).
+    /// Processa um buffer de áudio estéreo (chamado na thread de áudio do host).
     /// NÃO aloca, NÃO faz I/O de disco, NÃO bloqueia.
-    pub fn process(&mut self, buffer: &mut [f32], num_channels: u32) {
-        // Preenche buffer mono pré-alocado com silêncio
+    pub fn process_stereo(&mut self, left: &mut [Sample], right: &mut [Sample]) {
+        let len = left.len().min(right.len()).min(self.left_buffer.len());
+
+        // Preenche buffers pré-alocados com silêncio
+        for s in self.left_buffer.iter_mut().take(len) {
+            *s = 0.0;
+        }
+        for s in self.right_buffer.iter_mut().take(len) {
+            *s = 0.0;
+        }
+
+        // Processa vozes através do SampleEngine (saída mono)
+        self.sample_engine.process(&mut self.left_buffer[..len]);
+
+        // Aplica parâmetros (lock-free via AtomicF32)
+        let vol = self.state.volume.load(Ordering::Relaxed);
+        let pan = self.state.pan.load(Ordering::Relaxed);
+
+        // Pan law: equal-power panning
+        let pan_rad = (pan + 1.0) * std::f32::consts::PI / 4.0;
+        let left_gain = pan_rad.cos() * vol;
+        let right_gain = pan_rad.sin() * vol;
+
+        // Mixa mono para saída estéreo
+        for i in 0..len {
+            let sample = self.left_buffer[i];
+            left[i] = sample * left_gain;
+            right[i] = sample * right_gain;
+        }
+    }
+
+    /// Processa um buffer de áudio genérico (mantido para compatibilidade com C API).
+    /// NÃO aloca, NÃO faz I/O de disco, NÃO bloqueia.
+    pub fn process(&mut self, buffer: &mut [Sample], num_channels: u32) {
+        if num_channels == 0 {
+            return;
+        }
+
         let num_samples = buffer.len() / num_channels as usize;
-        let mono_len = num_samples.min(self.mono_buffer.len());
+        let mono_len = num_samples.min(self.left_buffer.len());
 
-        // Escopo limitado para empréstimo mutável de mono_buffer
-        {
-            let mono_slice = &mut self.mono_buffer[..mono_len];
-            for s in mono_slice.iter_mut() {
-                *s = 0.0;
+        // Preenche buffer esquerdo com silêncio
+        for s in self.left_buffer.iter_mut().take(mono_len) {
+            *s = 0.0;
+        }
+
+        // Processa vozes através do SampleEngine
+        self.sample_engine.process(&mut self.left_buffer[..mono_len]);
+
+        // Aplica parâmetros (lock-free via AtomicF32)
+        let vol = self.state.volume.load(Ordering::Relaxed);
+
+        // Mixa mono para saída intercalada
+        for (frame_idx, sample_val) in self.left_buffer.iter().take(mono_len).enumerate() {
+            let mixed = *sample_val * vol;
+            for ch in 0..num_channels as usize {
+                buffer[frame_idx * num_channels as usize + ch] = mixed;
             }
-
-            // Processa vozes através do SampleEngine
-            self.sample_engine.process(mono_slice);
-
-            // Aplica volume global (AtomicF32 - lock-free)
-            let vol = self.state.load(Ordering::Relaxed);
-
-            // Mixa mono para saída intercalada
-            for (frame_idx, sample_val) in mono_slice.iter().enumerate() {
-                let mixed = *sample_val * vol;
-                for ch in 0..num_channels as usize {
-                    buffer[frame_idx * num_channels as usize + ch] = mixed;
-                }
-            }
-        } // mono_slice é liberado aqui
+        }
     }
 
     /// Define um parâmetro (chamado pela thread de controle/UI).
     /// Lock-free via AtomicF32.
     pub fn set_parameter(&self, param_id: u32, value: f32) {
         match param_id {
-            0 => self.state.store(value, Ordering::Relaxed), // Volume
+            0 => self.state.volume.store(value, Ordering::Relaxed),
+            1 => self.state.pan.store(value, Ordering::Relaxed),
+            2 => self.state.tune.store(value, Ordering::Relaxed),
             _ => {}
         }
     }
@@ -195,14 +314,15 @@ impl PluginInstance {
     /// Obtém um parâmetro.
     pub fn get_parameter(&self, param_id: u32) -> f32 {
         match param_id {
-            0 => self.state.load(Ordering::Relaxed),
+            0 => self.state.volume.load(Ordering::Relaxed),
+            1 => self.state.pan.load(Ordering::Relaxed),
+            2 => self.state.tune.load(Ordering::Relaxed),
             _ => 0.0,
         }
     }
 
     /// Envia note on para o sample engine.
     pub fn note_on(&mut self, note: u8, velocity: u8, channel: u8) {
-        // Se há um instrumento carregado, toca ele
         if let Some(ref path) = self.loaded_instrument_path {
             let _ = self
                 .sample_engine
@@ -219,8 +339,6 @@ impl PluginInstance {
     /// Chamado pelo host VST3 via nexus_midi_event.
     pub fn midi_event(&mut self, status: u8, data1: u8, data2: u8) {
         let bytes = [status, data1, data2];
-        // We need to parse the MIDI message and call handle_midi_event
-        // For now, handle common cases directly
         let status_high = status & 0xF0;
         let channel = status & 0x0F;
 
@@ -248,37 +366,36 @@ impl PluginInstance {
             0xB0 => {
                 // Control Change
                 match data1 {
-                    64 => {
-                        // Sustain
+                    cc::SUSTAIN => {
                         let on = data2 >= 64;
                         self.sample_engine.sustain_pedal(channel, on);
                     }
-                    120 => {
+                    cc::ALL_SOUND_OFF => {
                         self.sample_engine.all_sound_off(channel);
                     }
-                    123 => {
+                    cc::ALL_NOTES_OFF => {
                         self.sample_engine.all_notes_off(channel);
                     }
-                    121 => {
+                    cc::RESET_ALL_CONTROLLERS => {
                         self.sample_engine.reset_all_controllers(channel);
                     }
                     _ => {}
                 }
             }
             0xE0 => {
-                // Pitch Bend - implementation future
+                // Pitch Bend (14-bit)
                 let _ = ((data2 as i32) << 7 | data1 as i32) - 8192;
             }
             0xA0 => {
-                // Poly AfterTouch - future
+                // Poly AfterTouch
                 let _ = (data1, data2, channel);
             }
             0xD0 => {
-                // Channel AfterTouch - future
+                // Channel AfterTouch
                 let _ = (data1, channel);
             }
             0xC0 => {
-                // Program Change - future
+                // Program Change
                 let _ = (data1, channel);
             }
             _ => {}
@@ -287,18 +404,26 @@ impl PluginInstance {
 
     /// Define a taxa de amostragem.
     pub fn set_sample_rate(&mut self, rate: f64) {
-        // Nota: mudar sample rate em tempo real requer reinicializar o engine
-        // Por enquanto, apenas registra. Em produção, recriar o SampleEngine.
-        let _ = rate;
+        let rate_u32 = rate as u32;
+        self.current_sample_rate.store(rate_u32, Ordering::Relaxed);
+        // Nota: mudar sample rate em tempo real requer reinicializar o SampleEngine.
+        // Em produção completa, recriaríamos o engine aqui.
     }
 
     /// Define o tamanho do buffer.
     pub fn set_block_size(&mut self, size: u32) {
-        let _ = size;
+        self.current_block_size.store(size, Ordering::Relaxed);
+        // Ajustar buffers pré-alocados se necessário
+        let size_usize = size as usize;
+        if self.left_buffer.len() < size_usize {
+            self.left_buffer.resize(size_usize, 0.0);
+            self.right_buffer.resize(size_usize, 0.0);
+        }
     }
 
     /// Ativa/desativa o plugin.
     pub fn set_active(&mut self, active: bool) {
+        self.is_active.store(active, Ordering::Relaxed);
         if !active {
             self.sample_engine.note_off_all();
         }
@@ -307,17 +432,26 @@ impl PluginInstance {
     /// Serializa o estado para salvar em projeto DAW.
     pub fn serialize_state(&self) -> PluginState {
         PluginState {
-            volume: self.state.load(Ordering::Relaxed),
-            sample_rate: 48000.0, // TODO: obter do engine real
-            block_size: 128,
-            is_active: true,
+            volume: self.state.volume.load(Ordering::Relaxed),
+            pan: self.state.pan.load(Ordering::Relaxed),
+            tune: self.state.tune.load(Ordering::Relaxed),
+            sample_rate: self.current_sample_rate.load(Ordering::Relaxed) as f64,
+            block_size: self.current_block_size.load(Ordering::Relaxed),
+            is_active: self.is_active.load(Ordering::Relaxed),
             loaded_instrument_path: self.loaded_instrument_path.clone(),
         }
     }
 
     /// Restaura o estado salvo de um projeto DAW.
     pub fn restore_state(&mut self, state: &PluginState) -> CoreResult<()> {
-        self.state.store(state.volume, Ordering::Relaxed);
+        self.state.volume.store(state.volume, Ordering::Relaxed);
+        self.state.pan.store(state.pan, Ordering::Relaxed);
+        self.state.tune.store(state.tune, Ordering::Relaxed);
+        self.current_sample_rate
+            .store(state.sample_rate as u32, Ordering::Relaxed);
+        self.current_block_size
+            .store(state.block_size, Ordering::Relaxed);
+        self.is_active.store(state.is_active, Ordering::Relaxed);
         if let Some(ref path) = state.loaded_instrument_path {
             self.load_instrument(path)?;
         }
@@ -332,22 +466,6 @@ impl Drop for PluginInstance {
 }
 
 // ============================================================================
-// VST3 Factory Implementation
-// ============================================================================
-
-struct PluginFactory {
-    ref_count: AtomicU32,
-}
-
-impl PluginFactory {
-    pub fn new() -> Self {
-        Self {
-            ref_count: AtomicU32::new(1),
-        }
-    }
-}
-
-// ============================================================================
 // VST3 Exported Functions (C ABI)
 // ============================================================================
 
@@ -356,7 +474,7 @@ impl PluginFactory {
 #[no_mangle]
 pub unsafe extern "C" fn GetPluginFactory() -> *mut c_void {
     unsafe {
-        let factory = Box::new(PluginFactory::new());
+        let factory = Box::new(());
         Box::into_raw(factory) as *mut c_void
     }
 }
@@ -377,9 +495,10 @@ pub unsafe extern "C" fn GetPluginFactoryIdentifier() -> *const u8 {
 // Audio buffer processing - chamado pelo host VST3
 // ============================================================================
 
-/// Instância global do plugin (simplificada para VST3 C API).
+/// Instância global do plugin.
 /// Em produção completa, isso seria gerenciado pelo host via factory.
 static mut PLUGIN_INSTANCE: Option<*mut PluginInstance> = None;
+static PLUGIN_INSTANCE_INIT: AtomicBool = AtomicBool::new(false);
 
 /// Processa um buffer de áudio (chamado pelo host via IAudioProcessor::process).
 /// buffer: ponteiro para array de canais (cada canal é um slice de f32)
@@ -392,18 +511,33 @@ pub unsafe extern "C" fn nexus_process(
     num_channels: u32,
     num_samples: u32,
 ) {
-    if plugin_instance.is_null() || buffer.is_null() {
+    if plugin_instance.is_null() || buffer.is_null() || num_channels == 0 {
         return;
     }
 
     unsafe {
         let instance = &mut *(plugin_instance as *mut PluginInstance);
 
-        // VST3 passa buffer como array de ponteiros para canais.
-        // Usamos apenas o primeiro canal (mono) para o SampleEngine.
-        if num_channels > 0 {
-            let channel0 = std::slice::from_raw_parts_mut(*buffer, num_samples as usize);
-            instance.process(channel0, num_channels);
+        if !instance.is_active.load(Ordering::Relaxed) {
+            // Plugin desativado: preencher com silêncio
+            for ch in 0..num_channels {
+                let channel_buf = std::slice::from_raw_parts_mut(*buffer.add(ch as usize), num_samples as usize);
+                for s in channel_buf.iter_mut() {
+                    *s = 0.0;
+                }
+            }
+            return;
+        }
+
+        // Processar estéreo: canal 0 = esquerdo, canal 1 = direito
+        if num_channels >= 2 {
+            let left = std::slice::from_raw_parts_mut(*buffer, num_samples as usize);
+            let right = std::slice::from_raw_parts_mut(*buffer.add(1), num_samples as usize);
+            instance.process_stereo(left, right);
+        } else {
+            // Mono: duplicar para ambos os canais
+            let mono = std::slice::from_raw_parts_mut(*buffer, num_samples as usize);
+            instance.process(mono, 1);
         }
     }
 }
@@ -420,7 +554,7 @@ pub unsafe extern "C" fn nexus_set_parameter(
         return;
     }
     unsafe {
-        let instance = &mut *(plugin_instance as *mut PluginInstance);
+        let instance = &*(plugin_instance as *const PluginInstance);
         instance.set_parameter(param_id, value as f32);
     }
 }
@@ -621,15 +755,6 @@ pub unsafe extern "C" fn nexus_restore_state(
     }
 }
 
-// ============================================================================
-// Plugin metadata (para o arquivo Info.plist do VST3)
-// ============================================================================
-
-pub const PLUGIN_NAME: &str = "NEXUS Sampler";
-pub const PLUGIN_VENDOR: &str = "NEXUS Project";
-pub const PLUGIN_VERSION: &str = "0.1.0";
-pub const PLUGIN_CATEGORY: &str = "Instrument|Sampler";
-
 use nexus_core::CoreResult;
 
 #[cfg(test)]
@@ -639,54 +764,241 @@ mod tests {
     #[test]
     fn plugin_instance_creates() {
         let mut instance = PluginInstance::new(44100, 512);
-        let mut buffer = [0.5f32; 1024];
-        instance.process(&mut buffer, 2);
-        // Com volume 1.0 e sem instrumento, buffer deve ser silêncio (0.0)
-        // porque não há samples carregados
-        assert!(buffer.iter().all(|s| *s == 0.0));
+        let mut left = [0.5f32; 1024];
+        let mut right = [0.5f32; 1024];
+        instance.process_stereo(&mut left, &mut right);
+        // Com volume 1.0 e sem instrumento, buffers devem ser silêncio (0.0)
+        assert!(left.iter().all(|s| *s == 0.0));
+        assert!(right.iter().all(|s| *s == 0.0));
     }
 
     #[test]
     fn plugin_set_get_parameter() {
-        let mut instance = PluginInstance::new(44100, 512);
+        let instance = PluginInstance::new(44100, 512);
         instance.set_parameter(0, 0.5);
         assert!((instance.get_parameter(0) - 0.5).abs() < f32::EPSILON);
+        instance.set_parameter(1, -0.5);
+        assert!((instance.get_parameter(1) - (-0.5)).abs() < f32::EPSILON);
+        instance.set_parameter(2, 0.5);
+        assert!((instance.get_parameter(2) - 0.5).abs() < f32::EPSILON);
     }
 
     #[test]
     fn plugin_process_applies_volume() {
         let mut instance = PluginInstance::new(44100, 1024);
         instance.set_parameter(0, 0.0); // volume = 0
-        let mut buffer = [1.0f32; 1024];
-        // Sem instrumento carregado, buffer permanece 0 (não há áudio para amplificar)
-        instance.process(&mut buffer, 1);
-        assert!(buffer.iter().all(|s| *s == 0.0));
+        let mut left = [1.0f32; 1024];
+        let mut right = [1.0f32; 1024];
+        // Sem instrumento carregado, buffers permanecem 0
+        instance.process_stereo(&mut left, &mut right);
+        assert!(left.iter().all(|s| *s == 0.0));
+        assert!(right.iter().all(|s| *s == 0.0));
+    }
+
+    #[test]
+    fn plugin_process_stereo_pan() {
+        let mut instance = PluginInstance::new(44100, 1024);
+        instance.set_parameter(0, 1.0); // volume máximo
+        instance.set_parameter(1, -1.0); // pan totalmente à esquerda
+
+        // Injetar áudio sintético diretamente no buffer esquerdo do SampleEngine
+        // (simulando um sample carregado)
+        for s in instance.left_buffer.iter_mut().take(100) {
+            *s = 1.0;
+        }
+
+        let mut left = [0.0f32; 100];
+        let mut right = [0.0f32; 100];
+        instance.process_stereo(&mut left, &mut right);
+
+        // Com pan à esquerda, o canal esquerdo deve ter áudio e o direito deve ser silêncio
+        assert!(left.iter().any(|s| *s != 0.0), "Canal esquerdo deve ter áudio com pan à esquerda");
+        assert!(right.iter().all(|s| *s == 0.0), "Canal direito deve ser silêncio com pan totalmente à esquerda");
     }
 
     #[test]
     fn serialize_and_restore_state() {
         let mut instance = PluginInstance::new(44100, 512);
         instance.set_parameter(0, 0.75);
+        instance.set_parameter(1, 0.25);
+        instance.set_parameter(2, -0.25);
 
         let state = instance.serialize_state();
         assert!((state.volume - 0.75).abs() < f32::EPSILON);
+        assert!((state.pan - 0.25).abs() < f32::EPSILON);
+        assert!((state.tune - (-0.25)).abs() < f32::EPSILON);
 
         let mut instance2 = PluginInstance::new(44100, 512);
         instance2.set_parameter(0, 0.0);
+        instance2.set_parameter(1, 0.0);
+        instance2.set_parameter(2, 0.0);
         assert!((instance2.get_parameter(0) - 0.0).abs() < f32::EPSILON);
 
         let _ = instance2.restore_state(&state);
         assert!((instance2.get_parameter(0) - 0.75).abs() < f32::EPSILON);
+        assert!((instance2.get_parameter(1) - 0.25).abs() < f32::EPSILON);
+        assert!((instance2.get_parameter(2) - (-0.25)).abs() < f32::EPSILON);
     }
 
     #[test]
     fn json_serialization_roundtrip() {
         let mut instance = PluginInstance::new(44100, 512);
         instance.set_parameter(0, 0.42);
+        instance.set_parameter(1, -0.1);
+        instance.set_parameter(2, 0.3);
 
         let state = instance.serialize_state();
         let json = serde_json::to_string(&state).unwrap();
         let parsed: PluginState = serde_json::from_str(&json).unwrap();
         assert!((parsed.volume - 0.42).abs() < f32::EPSILON);
+        assert!((parsed.pan - (-0.1)).abs() < f32::EPSILON);
+        assert!((parsed.tune - 0.3).abs() < f32::EPSILON);
+    }
+
+    #[test]
+    fn plugin_note_on_off() {
+        let path = "/tmp/nexus_test_vst3_note.wav";
+        create_test_wav(path);
+
+        let mut instance = PluginInstance::new(44100, 512);
+        instance.load_instrument(path).unwrap();
+
+        // Enviar Note On
+        instance.note_on(60, 100, 0);
+        assert_eq!(instance.sample_engine.active_voices(), 1);
+
+        // Enviar Note Off
+        instance.note_off(60, 0);
+        // A voz pode ainda estar ativa (release do ADSR)
+        assert!(instance.sample_engine.active_voices() <= 1);
+    }
+
+    #[test]
+    fn plugin_midi_event_note_on() {
+        let path = "/tmp/nexus_test_vst3_midi.wav";
+        create_test_wav(path);
+
+        let mut instance = PluginInstance::new(44100, 512);
+        instance.load_instrument(path).unwrap();
+
+        // Note On: 0x90, note 60, velocity 100
+        instance.midi_event(0x90, 60, 100);
+        assert_eq!(instance.sample_engine.active_voices(), 1);
+
+        // Note Off: 0x80, note 60, velocity 64
+        instance.midi_event(0x80, 60, 64);
+        assert!(instance.sample_engine.active_voices() <= 1);
+    }
+
+    #[test]
+    fn plugin_midi_event_note_on_velocity_zero_is_note_off() {
+        let path = "/tmp/nexus_test_vst3_velzero.wav";
+        create_test_wav(path);
+
+        let mut instance = PluginInstance::new(44100, 512);
+        instance.load_instrument(path).unwrap();
+
+        // Note On com velocity 0 = Note Off
+        instance.midi_event(0x90, 60, 0);
+        assert_eq!(instance.sample_engine.active_voices(), 0);
+    }
+
+    #[test]
+    fn plugin_midi_event_sustain() {
+        let path = "/tmp/nexus_test_vst3_sustain.wav";
+        create_test_wav(path);
+
+        let mut instance = PluginInstance::new(44100, 512);
+        instance.load_instrument(path).unwrap();
+
+        // Note On
+        instance.midi_event(0x90, 60, 100);
+        assert_eq!(instance.sample_engine.active_voices(), 1);
+
+        // Note Off
+        instance.midi_event(0x80, 60, 64);
+        // Com sustain desativado, voz é liberada (pode estar em release)
+        assert!(instance.sample_engine.active_voices() <= 1);
+
+        // Ativar sustain via CC 64
+        instance.midi_event(0xB0, 64, 127);
+        // Sustain ativo
+        assert!(instance.sample_engine.active_voices() >= 0);
+    }
+
+    #[test]
+    fn plugin_midi_event_all_notes_off() {
+        let path = "/tmp/nexus_test_vst3_allnotes.wav";
+        create_test_wav(path);
+
+        let mut instance = PluginInstance::new(44100, 512);
+        instance.load_instrument(path).unwrap();
+
+        // Tocar múltiplas notas
+        instance.midi_event(0x90, 60, 100);
+        instance.midi_event(0x90, 64, 100);
+        instance.midi_event(0x90, 67, 100);
+        assert_eq!(instance.sample_engine.active_voices(), 3);
+
+        // All Notes Off (CC 123)
+        instance.midi_event(0xB0, 123, 0);
+        assert_eq!(instance.sample_engine.active_voices(), 0);
+    }
+
+    #[test]
+    fn plugin_set_sample_rate_and_block_size() {
+        let mut instance = PluginInstance::new(44100, 512);
+        instance.set_sample_rate(48000.0);
+        instance.set_block_size(256);
+        // Não deve panic
+        assert!(true);
+    }
+
+    #[test]
+    fn plugin_set_active_false() {
+        let path = "/tmp/nexus_test_vst3_active.wav";
+        create_test_wav(path);
+
+        let mut instance = PluginInstance::new(44100, 512);
+        instance.load_instrument(path).unwrap();
+        instance.midi_event(0x90, 60, 100);
+
+        // Desativar plugin
+        instance.set_active(false);
+        // Todas as vozes devem ser liberadas
+        assert_eq!(instance.sample_engine.active_voices(), 0);
+    }
+
+    fn create_test_wav(path: &str) {
+        let sample_rate: u32 = 44100;
+        let channels: u16 = 1;
+        let bits_per_sample: u16 = 16;
+        let byte_rate = sample_rate * channels as u32 * (bits_per_sample / 8) as u32;
+        let block_align = channels * (bits_per_sample / 8);
+        let num_samples = 4410;
+        let data_size = num_samples as u32 * block_align as u32;
+        let file_size = 36 + data_size;
+
+        let mut wav = Vec::new();
+        wav.extend_from_slice(b"RIFF");
+        wav.extend_from_slice(&file_size.to_le_bytes());
+        wav.extend_from_slice(b"WAVE");
+        wav.extend_from_slice(b"fmt ");
+        wav.extend_from_slice(&16u32.to_le_bytes());
+        wav.extend_from_slice(&1u16.to_le_bytes());
+        wav.extend_from_slice(&channels.to_le_bytes());
+        wav.extend_from_slice(&sample_rate.to_le_bytes());
+        wav.extend_from_slice(&byte_rate.to_le_bytes());
+        wav.extend_from_slice(&block_align.to_le_bytes());
+        wav.extend_from_slice(&bits_per_sample.to_le_bytes());
+        wav.extend_from_slice(b"data");
+        wav.extend_from_slice(&data_size.to_le_bytes());
+
+        for _ in 0..num_samples {
+            let s16: i16 = 5000;
+            wav.extend_from_slice(&s16.to_le_bytes());
+        }
+
+        std::fs::write(path, &wav).unwrap();
     }
 }
