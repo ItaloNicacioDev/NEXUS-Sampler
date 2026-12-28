@@ -655,14 +655,18 @@ impl SampleLoader {
 
         let cache_clone = cache.clone();
         let thread = thread::spawn(move || {
+            eprintln!("DIAG loader thread started");
             while let Ok(req) = rx.recv() {
+                eprintln!("DIAG loader received request for {}", req.path);
                 let result = load_wav_file(&req.path);
+                eprintln!("DIAG loader load_wav_file result: {:?}", result.is_ok());
 
                 // Atualizar cache se carregou com sucesso
                 if let Ok(ref data) = result {
                     let mut cache = cache_clone.lock().unwrap();
                     let path_buf = PathBuf::from(&req.path);
                     cache.insert(path_buf, data.clone());
+                    eprintln!("DIAG loader inserted into cache, frames={}", data.frames.len());
                 }
 
                 let _ = req.tx.map(|t| t.send(result.clone()));
@@ -670,7 +674,9 @@ impl SampleLoader {
                     path: req.path,
                     result,
                 });
+                eprintln!("DIAG loader sent result to result_tx");
             }
+            eprintln!("DIAG loader thread exiting (rx closed)");
         });
 
         (Self { tx, thread: Some(thread) }, result_rx)
@@ -925,12 +931,14 @@ impl SampleEngine {
 
         // Processar resultados de carregamento assíncrono
         while let Ok(result) = self.loader_rx.try_recv() {
+            eprintln!("DIAG process_commands got loader_rx result: {:?}", result.result.is_ok());
             match result {
                 LoadResult { path, result: Ok(data) } => {
                     let path_buf = PathBuf::from(&path);
-                    let data_size = (data.frames.len() as u64) * (std::mem::size_of::<Sample>() as u64);
+                    let _data_size = (data.frames.len() as u64) * (std::mem::size_of::<Sample>() as u64);
                     self.cache.lock().unwrap().insert(path_buf, data);
                     self.stats.cache_misses.fetch_add(1, Ordering::Relaxed);
+                    eprintln!("DIAG process_commands inserted into cache for {}", path);
                     self.current_sample_path = Some(path);
                 }
                 _ => {}
@@ -1109,6 +1117,47 @@ mod tests {
         let se = SampleEngine::new(44100, 16, MemoryBudget::default());
         se.volume.set(0.5);
         assert!((se.volume.get() - 0.5).abs() < f32::EPSILON);
+    }
+
+    #[test]
+    fn diag_load_wav_file_direct() {
+        let path = "/tmp/nexus_test_engine_async.wav";
+        create_test_wav(path);
+        match load_wav_file(path) {
+            Ok(data) => {
+                println!("DIAG direct OK: sr={} ch={} frames={} total={}", data.sample_rate, data.channels, data.frames.len(), data.total_frames);
+            }
+            Err(e) => {
+                println!("DIAG direct ERR: {:?}", e);
+                panic!("direct load_wav_file failed");
+            }
+        }
+    }
+
+    #[test]
+    fn diag_async_flow() {
+        let path = "/tmp/nexus_test_engine_async.wav";
+        create_test_wav(path);
+
+        let mut se = SampleEngine::new(44100, 16, MemoryBudget::default());
+        se.load_wav(path).unwrap();
+
+        let (_cmd_tx, cmd_rx) = crossbeam_channel::unbounded::<AudioCommand>();
+        let mut loaded = false;
+        for i in 0..5000 {
+            se.process_commands(&cmd_rx);
+            let _ = se.load_wav(path);
+            if se.note_on_memory(path, 60, 100, 0).is_ok() {
+                loaded = true;
+                println!("DIAG async loaded at iteration {}", i);
+                break;
+            }
+            if i % 1000 == 0 {
+                println!("DIAG async iter {} cache_hits={} cache_misses={} current={:?}", i, se.stats.cache_hits.load(Ordering::Relaxed), se.stats.cache_misses.load(Ordering::Relaxed), se.current_sample_path);
+            }
+        }
+        println!("DIAG async loaded={} active_voices={}", loaded, se.active_voices());
+        assert!(loaded, "async not loaded");
     }
 
     #[test]
