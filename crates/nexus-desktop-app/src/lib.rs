@@ -14,7 +14,6 @@ use rfd::FileDialog;
 
 use nexus_audio_engine::AudioEngine;
 use nexus_core::Sample;
-use nexus_midi_engine::MidiEngine;
 use nexus_sample_engine::{AudioCommand, MemoryBudget, SampleEngine};
 use nexus_settings::Settings;
 
@@ -24,11 +23,14 @@ pub struct DesktopApp {
     settings: Settings,
     is_audio_running: bool,
     command_tx: Option<Sender<AudioCommand>>,
+    command_rx: Option<Receiver<AudioCommand>>,
     stream: Option<cpal::Stream>,
     midi_connection: Option<MidiInputConnection<()>>,
     available_midi_ports: Vec<String>,
     selected_midi_port: Option<String>,
     loaded_instrument: Option<String>,
+    /// Pré-alocado para evitar alocação na thread de áudio.
+    mono_buffer: Vec<Sample>,
 }
 
 impl DesktopApp {
@@ -38,11 +40,13 @@ impl DesktopApp {
             settings: Settings::default(),
             is_audio_running: false,
             command_tx: None,
+            command_rx: None,
             stream: None,
             midi_connection: None,
             available_midi_ports: Vec::new(),
             selected_midi_port: None,
             loaded_instrument: None,
+            mono_buffer: Vec::new(),
         }
     }
 
@@ -57,6 +61,10 @@ impl DesktopApp {
 
         let sample_rate = config.sample_rate().0 as u32;
         let channels = config.channels() as usize;
+        let buffer_size = config.buffer_size().max();
+
+        // Pré-aloca buffer mono para evitar alocação na thread de áudio.
+        let mono_buffer = vec![0.0f32; buffer_size as usize];
 
         // Create command channel for lock-free UI -> audio communication
         let (command_tx, command_rx) = crossbeam_channel::unbounded::<AudioCommand>();
@@ -70,20 +78,24 @@ impl DesktopApp {
 
         let channels_for_closure = channels;
         let command_tx_clone = command_tx.clone();
+        let mut mono_buffer_for_closure = mono_buffer;
 
         let stream = device.build_output_stream(
             &config.into(),
             move |data: &mut [f32], _: &cpal::OutputCallbackInfo| {
-                // Process commands first (lock-free try_recv)
+                // Process commands first (lock-free try_recv - NÃO bloqueia)
                 se.process_commands(&command_rx);
 
-                // Process audio
+                // Process audio into pre-allocated mono buffer (sem alocação)
                 let frames = data.len() / channels_for_closure;
-                let mut mono_buffer = vec![0.0f32; frames];
-                se.process(&mut mono_buffer);
+                let mono_slice = &mut mono_buffer_for_closure[..frames.min(mono_buffer_for_closure.len())];
+                for s in mono_slice.iter_mut() {
+                    *s = 0.0;
+                }
+                se.process(mono_slice);
 
                 // Mix mono to interleaved output
-                for (frame_idx, sample_val) in mono_buffer.iter().enumerate() {
+                for (frame_idx, sample_val) in mono_slice.iter().enumerate() {
                     for ch in 0..channels_for_closure {
                         data[frame_idx * channels_for_closure + ch] = *sample_val;
                     }
@@ -96,18 +108,20 @@ impl DesktopApp {
         stream.play()?;
         self.stream = Some(stream);
         self.command_tx = Some(command_tx);
+        self.command_rx = Some(command_rx);
+        self.mono_buffer = mono_buffer;
         self.is_audio_running = true;
 
         self.audio_engine = AudioEngine::new(nexus_audio_engine::AudioEngineConfig {
             sample_rate,
-            buffer_size: 512,
+            buffer_size: buffer_size as usize,
             num_channels: channels as u16,
         });
 
         Ok(())
     }
 
-    /// Send a command to the audio thread.
+    /// Send a command to the audio thread (non-blocking).
     fn send_command(&self, cmd: AudioCommand) {
         if let Some(ref tx) = self.command_tx {
             let _ = tx.try_send(cmd);
@@ -142,13 +156,13 @@ impl DesktopApp {
     }
 
     /// Send a MIDI note on message to the audio thread.
-    pub fn midi_note_on(&mut self, note: u8, velocity: u8) {
-        self.send_command(AudioCommand::NoteOn { note, velocity });
+    pub fn midi_note_on(&mut self, note: u8, velocity: u8, channel: u8) {
+        self.send_command(AudioCommand::NoteOn { note, velocity, channel });
     }
 
     /// Send a MIDI note off message to the audio thread.
-    pub fn midi_note_off(&mut self, note: u8) {
-        self.send_command(AudioCommand::NoteOff { note });
+    pub fn midi_note_off(&mut self, note: u8, channel: u8) {
+        self.send_command(AudioCommand::NoteOff { note, channel });
     }
 
     /// Initialize MIDI input and list available ports.
@@ -191,10 +205,12 @@ impl DesktopApp {
                                 let _ = command_tx.try_send(AudioCommand::NoteOn {
                                     note: data1,
                                     velocity: data2,
+                                    channel,
                                 });
                             } else {
                                 let _ = command_tx.try_send(AudioCommand::NoteOff {
                                     note: data1,
+                                    channel,
                                 });
                             }
                         }
@@ -202,10 +218,18 @@ impl DesktopApp {
                             // Note Off
                             let _ = command_tx.try_send(AudioCommand::NoteOff {
                                 note: data1,
+                                channel,
                             });
                         }
                         0xB0 => {
-                            // Control Change
+                            // Control Change - enviar como parâmetro se for volume (CC 7)
+                            if data1 == 7 {
+                                let vol = data2 as f32 / 127.0;
+                                let _ = command_tx.try_send(AudioCommand::SetParameter {
+                                    id: 0,
+                                    value: vol,
+                                });
+                            }
                             eprintln!("MIDI CC: ch={} cc={} val={}", channel, data1, data2);
                         }
                         0xE0 => {
@@ -282,10 +306,10 @@ impl eframe::App for DesktopApp {
                 }
 
                 if ui.button("Play Test Note (C4)").clicked() {
-                    self.midi_note_on(60, 100);
+                    self.midi_note_on(60, 100, 0);
                 }
                 if ui.button("Stop Note (C4)").clicked() {
-                    self.midi_note_off(60);
+                    self.midi_note_off(60, 0);
                 }
             });
 
@@ -325,10 +349,10 @@ impl eframe::App for DesktopApp {
 
             ui.group(|ui| {
                 ui.heading("Status");
-                ui.label("Phase 1: Core engine operational");
+                ui.label("Phase 1.5: Core engine stabilized");
                 ui.label("WAV reader: Symphonia/hound");
                 ui.label("Sample engine: Voices + cache + memory");
-                ui.label("Audio thread: Lock-free command channel");
+                ui.label("Audio thread: Lock-free command channel, no allocations");
                 ui.label("MIDI: midir (Note On/Off, CC, Pitch Bend)");
             });
         });
