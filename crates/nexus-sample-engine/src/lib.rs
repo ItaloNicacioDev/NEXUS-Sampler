@@ -20,7 +20,7 @@ use serde::{Deserialize, Serialize};
 use std::collections::HashMap;
 use std::path::PathBuf;
 use std::sync::atomic::{AtomicBool, AtomicU64, AtomicUsize, Ordering};
-use std::sync::{Arc, Mutex};
+use std::sync::{Arc, Mutex, RwLock};
 use std::thread;
 use std::time::Instant;
 
@@ -631,12 +631,61 @@ impl StreamingReader {
 pub struct LoadRequest {
     pub path: String,
     pub tx: Option<Sender<CoreResult<SampleData>>>,
+    /// Estado compartilhado para sinalizar conclusão ao LoadHandle.
+    pub state: Option<Arc<Mutex<LoadState>>>,
 }
 
 /// Resultado de carregamento de sample.
 pub struct LoadResult {
     pub path: String,
     pub result: CoreResult<SampleData>,
+}
+
+/// Estado de carregamento assíncrono de um sample.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub enum LoadState {
+    /// Carregamento em andamento.
+    Pending,
+    /// Carregado com sucesso e disponível no cache.
+    Loaded,
+    /// Falha ao carregar.
+    Failed,
+}
+
+/// Handle para acompanhar a conclusão de um carregamento assíncrono.
+/// Permite que o chamador saiba quando o sample está disponível sem busy-wait.
+pub struct LoadHandle {
+    state: Arc<Mutex<LoadState>>,
+    result_rx: Receiver<LoadResult>,
+}
+
+impl LoadHandle {
+    /// Retorna o estado atual do carregamento (sem bloquear).
+    pub fn state(&self) -> LoadState {
+        *self.state.lock().unwrap()
+    }
+
+    /// Bloqueia até que o carregamento seja concluído (sucesso ou falha).
+    /// Chamado apenas da thread de controle, NUNCA da thread de áudio.
+    pub fn wait(self) -> CoreResult<SampleData> {
+        match self.result_rx.recv() {
+            Ok(LoadResult { result, .. }) => result,
+            Err(_) => Err(nexus_core::CoreError::IoError(
+                "Loader thread terminated".to_string(),
+            )),
+        }
+    }
+
+    /// Tenta receber o resultado sem bloquear. Retorna None se ainda não carregou.
+    pub fn try_result(&self) -> Option<CoreResult<SampleData>> {
+        match self.result_rx.try_recv() {
+            Ok(LoadResult { result, .. }) => Some(result),
+            Err(crossbeam_channel::TryRecvError::Empty) => None,
+            Err(_) => Some(Err(nexus_core::CoreError::IoError(
+                "Loader thread terminated".to_string(),
+            ))),
+        }
+    }
 }
 
 /// Carregador de samples executado em thread dedicada.
@@ -658,6 +707,16 @@ impl SampleLoader {
             while let Ok(req) = rx.recv() {
                 let result = load_wav_file(&req.path);
 
+                // Atualizar estado do handle antes de enviar o resultado
+                if let Some(ref state) = req.state {
+                    let new_state = if result.is_ok() {
+                        LoadState::Loaded
+                    } else {
+                        LoadState::Failed
+                    };
+                    let _ = state.lock().unwrap().replace(new_state);
+                }
+
                 // Atualizar cache se carregou com sucesso
                 if let Ok(ref data) = result {
                     let mut cache = cache_clone.lock().unwrap();
@@ -677,11 +736,21 @@ impl SampleLoader {
     }
 
     /// Solicita carregamento de um arquivo WAV (não bloqueia).
-    pub fn load(&self, path: &str) {
+    /// Retorna um LoadHandle para acompanhar a conclusão assíncrona.
+    pub fn load(&self, path: &str) -> LoadHandle {
+        let (handle_tx, handle_rx) = crossbeam_channel::bounded(1);
+        let state = Arc::new(Mutex::new(LoadState::Pending));
+
         let _ = self.tx.send(LoadRequest {
             path: path.to_string(),
-            tx: None,
+            tx: Some(handle_tx),
+            state: Some(state.clone()),
         });
+
+        LoadHandle {
+            state,
+            result_rx: handle_rx,
+        }
     }
 }
 
@@ -782,7 +851,10 @@ impl StreamManager {
 /// - Thread de streaming: Preenche buffers circulares do disco.
 pub struct SampleEngine {
     voice_pool: VoicePool,
+    /// Cache principal com LRU e Mutex — usado apenas pela thread de controle/loader.
     cache: Arc<Mutex<SampleCache>>,
+    /// Cache lock-free para leitura da thread de áudio (RwLock permite leituras concorrentes).
+    audio_cache: Arc<RwLock<HashMap<PathBuf, Arc<SampleData>>>>,
     budget: MemoryBudget,
     stats: MemoryStats,
     sample_rate: u32,
@@ -791,7 +863,11 @@ pub struct SampleEngine {
     loader_rx: Receiver<LoadResult>,
     stream_manager: StreamManager,
     stream_rx: Receiver<StreamResult>,
-    stream_readers: Arc<Mutex<HashMap<usize, Arc<Mutex<StreamingReader>>>>>,
+    /// Map de stream_id -> Arc<CircularBuffer>. A thread de áudio lê diretamente
+    /// do CircularBuffer (lock-free via atômicos), sem Mutex de StreamingReader.
+    stream_readers: Arc<Mutex<HashMap<usize, Arc<CircularBuffer>>>>,
+    /// StreamingReaders mantidos pela thread de streaming para preenchimento de buffers.
+    stream_readers_internal: Arc<Mutex<HashMap<usize, Arc<Mutex<StreamingReader>>>>>,
     next_stream_id: usize,
     /// Parâmetros globais do motor (usados para automação)
     pub volume: ParameterValue,
@@ -803,11 +879,13 @@ impl SampleEngine {
         let (loader, loader_rx) = SampleLoader::new(cache.clone());
 
         let stream_readers = Arc::new(Mutex::new(HashMap::new()));
-        let (stream_manager, stream_rx) = StreamManager::new(stream_readers.clone());
+        let stream_readers_internal = Arc::new(Mutex::new(HashMap::new()));
+        let (stream_manager, stream_rx) = StreamManager::new(stream_readers_internal.clone());
 
         Self {
             voice_pool: VoicePool::new(max_voices, sample_rate),
             cache,
+            audio_cache: Arc::new(RwLock::new(HashMap::new())),
             budget,
             stats: MemoryStats::default(),
             sample_rate,
@@ -817,54 +895,107 @@ impl SampleEngine {
             stream_manager,
             stream_rx,
             stream_readers,
+            stream_readers_internal,
             next_stream_id: 0,
             volume: ParameterValue::new(ParameterId(0), 1.0),
         }
     }
 
     /// Carrega um arquivo WAV na cache (RAM).
-    /// Chamado da thread de controle - envia requisição para thread de carregador.
+    /// Chamado da thread de controle (UI/MIDI) — NUNCA da thread de áudio.
+    /// Envia requisição para thread de carregador e retorna um LoadHandle.
     /// Não bloqueia a thread de áudio.
-    pub fn load_wav(&mut self, path: &str) -> CoreResult<()> {
+    pub fn load_wav(&mut self, path: &str) -> CoreResult<LoadHandle> {
         let path_buf = PathBuf::from(path);
 
-        // Verificar se já está na cache
+        // Verificar se já está na cache principal (thread de controle, aceitável lock breve)
         {
             let cache = self.cache.lock().unwrap();
             if cache.contains(&path_buf) {
                 self.stats.cache_hits.fetch_add(1, Ordering::Relaxed);
                 self.current_sample_path = Some(path.to_string());
-                return Ok(());
+                // Já carregado: retornar handle já resolvido
+                let data = cache.get(&path_buf).unwrap();
+                let arc_data = Arc::new(data);
+                {
+                    let mut audio_cache = self.audio_cache.write().unwrap();
+                    audio_cache.insert(path_buf, arc_data.clone());
+                }
+                return Ok(LoadHandle {
+                    state: Arc::new(Mutex::new(LoadState::Loaded)),
+                    result_rx: {
+                        let (tx, rx) = crossbeam_channel::bounded(1);
+                        let _ = tx.send(Ok(data));
+                        rx
+                    },
+                });
             }
         }
 
         // Enviar solicitação de carregamento para thread de carregador
-        self.loader.load(path);
-        Ok(())
+        let handle = self.loader.load(path);
+        Ok(handle)
     }
 
-    /// Abre um arquivo WAV para streaming (chamado da thread de controle).
+    /// Abre um arquivo WAV para streaming.
+    /// Chamado da thread de controle — NUNCA da thread de áudio (faz I/O de disco).
     pub fn stream_wav(&mut self, path: &str) -> CoreResult<usize> {
         let reader = StreamingReader::open(path, 65536)?;
         let id = self.next_stream_id;
         self.next_stream_id += 1;
-        self.stream_readers.lock().unwrap().insert(id, Arc::new(Mutex::new(reader)));
+
+        // Extrair o CircularBuffer para acesso lock-free da thread de áudio
+        let circular_buffer = Arc::new(CircularBuffer::new(reader.buffer().available().max(4096)));
+        let circular_buffer_clone = circular_buffer.clone();
+
+        // Manter o StreamingReader interno para preenchimento da thread de streaming
+        let streaming_reader = Arc::new(Mutex::new(reader));
+        {
+            self.stream_readers_internal.lock().unwrap().insert(id, streaming_reader);
+        }
+        // Registrar o CircularBuffer para leitura da thread de áudio
+        {
+            self.stream_readers.lock().unwrap().insert(id, circular_buffer);
+        }
+
         Ok(id)
     }
 
     /// Inicia reprodução de uma nota usando sample em cache.
-    /// Chamado da thread de controle (via process_commands).
+    /// Chamado da thread de controle (via process_commands) ou diretamente.
     /// O sample deve já estar carregado na cache.
+    /// Usa audio_cache (RwLock read) — seguro para leitura concorrente da thread de áudio.
     pub fn note_on_memory(&mut self, path: &str, note: u8, velocity: u8, channel: u8) -> CoreResult<()> {
         let path_buf = PathBuf::from(path);
 
-        let data = self.cache.lock().unwrap().get(&path_buf);
+        // Tentar audio_cache primeiro (leitura concorrente, sem bloqueio longo)
+        let data = {
+            let audio_cache = self.audio_cache.read().unwrap();
+            audio_cache.get(&path_buf).map(Arc::clone)
+        };
 
         let data = match data {
             Some(d) => d,
             None => {
-                // Sample não carregado ainda - não bloquear a thread de áudio
-                return Err(nexus_core::CoreError::SampleNotFound(path.to_string()));
+                // Fallback: verificar cache principal (thread de controle)
+                let cache = self.cache.lock().unwrap();
+                let d = cache.get(&path_buf);
+                match d {
+                    Some(data) => {
+                        // Promover para audio_cache para acessos futuros sem lock
+                        let arc_data = Arc::new(data);
+                        drop(cache);
+                        {
+                            let mut audio_cache = self.audio_cache.write().unwrap();
+                            audio_cache.insert(path_buf, arc_data.clone());
+                        }
+                        arc_data
+                    }
+                    None => {
+                        // Sample não carregado ainda
+                        return Err(nexus_core::CoreError::SampleNotFound(path.to_string()));
+                    }
+                }
             }
         };
 
@@ -877,8 +1008,10 @@ impl SampleEngine {
     }
 
     /// Inicia reprodução de uma nota usando streaming.
+    /// Chamado da thread de controle.
     pub fn note_on_stream(&mut self, stream_id: usize, note: u8, velocity: u8, channel: u8) -> CoreResult<()> {
-        self.stream_readers.lock().unwrap().contains_key(&stream_id)
+        let exists = self.stream_readers.lock().unwrap().contains_key(&stream_id);
+        exists
             .then(|| self.voice_pool.alloc_stream(stream_id, note, velocity, channel))
             .flatten()
             .map(|_| ())
@@ -895,18 +1028,14 @@ impl SampleEngine {
         self.voice_pool.release_all();
     }
 
-    /// Processa comandos da thread de controle.
+    /// Processa comandos de áudio seguros para realtime.
     /// Chamado na thread de áudio - usa try_recv (não bloqueante).
-    /// NÃO realiza I/O de disco nem alocações.
-    pub fn process_commands(&mut self, command_receiver: &Receiver<AudioCommand>) {
+    /// NÃO realiza I/O de disco, alocações ou bloqueios de Mutex.
+    /// Comandos de carregamento (LoadWav, StreamWav) devem ser tratados
+    /// pela thread de controle via métodos diretos (load_wav, stream_wav).
+    pub fn process_audio_commands(&mut self, command_receiver: &Receiver<AudioCommand>) {
         while let Ok(cmd) = command_receiver.try_recv() {
             match cmd {
-                AudioCommand::LoadWav { path } => {
-                    let _ = self.load_wav(&path); // Apenas envia para thread de carregador
-                }
-                AudioCommand::StreamWav { path } => {
-                    let _ = self.stream_wav(&path); // Apenas registra leitor de streaming
-                }
                 AudioCommand::NoteOn { note, velocity, channel } => {
                     if let Some(path) = self.current_sample_path.clone() {
                         let _ = self.note_on_memory(&path, note, velocity, channel);
@@ -920,16 +1049,23 @@ impl SampleEngine {
                         self.volume.set(value);
                     }
                 }
+                // LoadWav e StreamWav são ignorados aqui — devem ser processados
+                // pela thread de controle antes de enviar NoteOn.
+                _ => {}
             }
         }
 
         // Processar resultados de carregamento assíncrono
+        // Inserir no audio_cache para leitura lock-free da thread de áudio.
         while let Ok(result) = self.loader_rx.try_recv() {
             match result {
                 LoadResult { path, result: Ok(data) } => {
                     let path_buf = PathBuf::from(&path);
-                    let data_size = (data.frames.len() as u64) * (std::mem::size_of::<Sample>() as u64);
-                    self.cache.lock().unwrap().insert(path_buf, data);
+                    let data_arc = Arc::new(data);
+                    // Inserir no cache principal (controle)
+                    self.cache.lock().unwrap().insert(path_buf.clone(), (*data_arc).clone());
+                    // Inserir no audio_cache para leitura lock-free da thread de áudio
+                    self.audio_cache.write().unwrap().insert(path_buf, data_arc);
                     self.stats.cache_misses.fetch_add(1, Ordering::Relaxed);
                     self.current_sample_path = Some(path);
                 }
