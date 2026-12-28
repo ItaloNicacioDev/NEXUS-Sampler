@@ -23,14 +23,11 @@ pub struct DesktopApp {
     settings: Settings,
     is_audio_running: bool,
     command_tx: Option<Sender<AudioCommand>>,
-    command_rx: Option<Receiver<AudioCommand>>,
     stream: Option<cpal::Stream>,
     midi_connection: Option<MidiInputConnection<()>>,
     available_midi_ports: Vec<String>,
     selected_midi_port: Option<String>,
     loaded_instrument: Option<String>,
-    /// Pré-alocado para evitar alocação na thread de áudio.
-    mono_buffer: Vec<Sample>,
 }
 
 impl DesktopApp {
@@ -40,13 +37,11 @@ impl DesktopApp {
             settings: Settings::default(),
             is_audio_running: false,
             command_tx: None,
-            command_rx: None,
             stream: None,
             midi_connection: None,
             available_midi_ports: Vec::new(),
             selected_midi_port: None,
             loaded_instrument: None,
-            mono_buffer: Vec::new(),
         }
     }
 
@@ -61,9 +56,13 @@ impl DesktopApp {
 
         let sample_rate = config.sample_rate().0 as u32;
         let channels = config.channels() as usize;
-        let buffer_size = config.buffer_size().max();
+        let buffer_size = match config.buffer_size() {
+            cpal::SupportedBufferSize::Range { max, .. } => *max as usize,
+            cpal::SupportedBufferSize::Unknown => 512,
+        };
 
         // Pré-aloca buffer mono para evitar alocação na thread de áudio.
+        // O buffer é movido para o closure e vive enquanto o stream estiver ativo.
         let mono_buffer = vec![0.0f32; buffer_size as usize];
 
         // Create command channel for lock-free UI -> audio communication
@@ -77,27 +76,37 @@ impl DesktopApp {
         );
 
         let channels_for_closure = channels;
-        let command_tx_clone = command_tx.clone();
-        let mut mono_buffer_for_closure = mono_buffer;
 
         let stream = device.build_output_stream(
             &config.into(),
             move |data: &mut [f32], _: &cpal::OutputCallbackInfo| {
+                // Pré-aloca buffer mono dentro do closure (alocado uma vez)
+                static mut MONO_BUFFER: Option<Vec<Sample>> = None;
+                let mono_slice = unsafe {
+                    if MONO_BUFFER.is_none() {
+                        MONO_BUFFER = Some(vec![0.0f32; buffer_size as usize]);
+                    }
+                    MONO_BUFFER.as_mut().unwrap()
+                };
+                let frames = data.len() / channels_for_closure;
+                let mono_len = frames.min(mono_slice.len());
+
                 // Process commands first (lock-free try_recv - NÃO bloqueia)
                 se.process_commands(&command_rx);
 
                 // Process audio into pre-allocated mono buffer (sem alocação)
-                let frames = data.len() / channels_for_closure;
-                let mono_slice = &mut mono_buffer_for_closure[..frames.min(mono_buffer_for_closure.len())];
+                let mono_slice = &mut mono_slice[..mono_len];
                 for s in mono_slice.iter_mut() {
                     *s = 0.0;
                 }
                 se.process(mono_slice);
 
                 // Mix mono to interleaved output
-                for (frame_idx, sample_val) in mono_slice.iter().enumerate() {
+                let vol = 1.0f32;
+                for i in 0..mono_len {
+                    let mixed = mono_slice[i] * vol;
                     for ch in 0..channels_for_closure {
-                        data[frame_idx * channels_for_closure + ch] = *sample_val;
+                        data[i * channels_for_closure + ch] = mixed;
                     }
                 }
             },
@@ -108,8 +117,6 @@ impl DesktopApp {
         stream.play()?;
         self.stream = Some(stream);
         self.command_tx = Some(command_tx);
-        self.command_rx = Some(command_rx);
-        self.mono_buffer = mono_buffer;
         self.is_audio_running = true;
 
         self.audio_engine = AudioEngine::new(nexus_audio_engine::AudioEngineConfig {
