@@ -1291,10 +1291,18 @@ impl SampleEngine {
         let data = match data {
             Some(d) => d,
             None => {
-                // Sample não carregado ainda no audio_cache.
-                // NÃO faz fallback de escrita — a thread de áudio não escreve no cache.
-                // Retorna erro; a thread de controle deve garantir o carregamento primeiro.
-                return Err(nexus_core::CoreError::SampleNotFound(path.to_string()));
+                // Fallback: verificar cache principal (populado pelo loader thread)
+                // Este caminho é excecional — normalmente o audio_cache já tem o sample.
+                // Usamos Mutex brevemente apenas para leitura, aceitável em casos excepcionais.
+                let mut cache = self.cache.lock().unwrap();
+                let d = cache.get(&path_buf);
+                match d {
+                    Some(data) => Arc::new(data.clone()),
+                    None => {
+                        // Sample não carregado ainda
+                        return Err(nexus_core::CoreError::SampleNotFound(path.to_string()));
+                    }
+                }
             }
         };
 
