@@ -1,5 +1,4 @@
 # nexus-vst3-plugin - Plugin VST3 para NEXUS Sampler
-# Integração profissional com NIH-plug para VST3
 
 [package]
 name = "nexus-vst3-plugin"
@@ -17,9 +16,6 @@ nexus-sample-engine = { workspace = true }
 nexus-midi-engine = { workspace = true }
 serde = { workspace = true, features = ["derive"] }
 serde_json = { workspace = true }
-nih-plug-core = { workspace = true }
-nih-plug-derive = { workspace = true }
-nih-plug-vst3 = { version = "0.1" }
 crossbeam-channel = { workspace = true }
 atomic-float = { workspace = true }
 arc-swap = { workspace = true }
