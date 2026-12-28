@@ -3,7 +3,7 @@
 [package]
 name = "nexus-dsp-engine"
 description = "DSP engine for NEXUS Sampler"
-edition = "2024"
+edition = "2021"
 
 [dependencies]
 nexus-core = { workspace = true }
