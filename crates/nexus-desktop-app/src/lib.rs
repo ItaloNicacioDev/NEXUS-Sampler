@@ -86,7 +86,7 @@ impl DesktopApp {
                 let mono_len = frames.min(mono_slice.len());
 
                 // Process commands first (lock-free try_recv - NÃO bloqueia)
-                se.process_commands(&command_rx);
+                se.process_audio_commands(&command_rx);
 
                 // Process audio into pre-allocated mono buffer (sem alocação)
                 let mono_slice = &mut mono_slice[..mono_len];
