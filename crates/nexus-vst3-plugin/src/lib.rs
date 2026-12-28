@@ -13,11 +13,11 @@
 #![warn(missing_docs)]
 
 use nexus_audio_engine::AudioEngine;
-use nexus_core::{Sample, ParameterValue, ParameterId};
+use nexus_core::{ParameterId, ParameterValue, Sample};
 use nexus_sample_engine::{AudioCommand, MemoryBudget, SampleEngine};
+use std::ffi::c_void;
 use std::num::NonZeroU32;
 use std::sync::atomic::{AtomicU32, Ordering};
-use std::ffi::c_void;
 
 /// Plugin factory GUID (CLSID do NEXUS Sampler)
 pub const PLUGIN_CLSID: [u8; 16] = *b"NEXUSSAMPL0001  ";
@@ -79,12 +79,8 @@ pub struct IPluginFactoryVtbl {
     pub unknown: IUnknownVtbl,
     pub get_factory_info: extern "C" fn(*mut c_void, *mut c_void) -> i32,
     pub count_classes: extern "C" fn(*mut c_void) -> u32,
-    pub create_instance: extern "C" fn(
-        *mut c_void,
-        *const [u8; 16],
-        *const [u8; 16],
-        *mut *mut c_void,
-    ) -> i32,
+    pub create_instance:
+        extern "C" fn(*mut c_void, *const [u8; 16], *const [u8; 16], *mut *mut c_void) -> i32,
     pub get_class_info: extern "C" fn(
         *mut c_void,
         u32,
@@ -208,7 +204,9 @@ impl PluginInstance {
     pub fn note_on(&mut self, note: u8, velocity: u8, channel: u8) {
         // Se há um instrumento carregado, toca ele
         if let Some(ref path) = self.loaded_instrument_path {
-            let _ = self.sample_engine.note_on_memory(path, note, velocity, channel);
+            let _ = self
+                .sample_engine
+                .note_on_memory(path, note, velocity, channel);
         }
     }
 
@@ -359,10 +357,7 @@ pub unsafe extern "C" fn nexus_set_parameter(
 
 /// Obtém um parâmetro do plugin
 #[no_mangle]
-pub unsafe extern "C" fn nexus_get_parameter(
-    plugin_instance: *mut c_void,
-    param_id: u32,
-) -> f64 {
+pub unsafe extern "C" fn nexus_get_parameter(plugin_instance: *mut c_void, param_id: u32) -> f64 {
     if plugin_instance.is_null() {
         return 0.0;
     }
@@ -470,11 +465,7 @@ pub unsafe extern "C" fn nexus_note_on(
 
 /// Envia note off via VST3
 #[no_mangle]
-pub unsafe extern "C" fn nexus_note_off(
-    plugin_instance: *mut c_void,
-    note: u8,
-    channel: u8,
-) {
+pub unsafe extern "C" fn nexus_note_off(plugin_instance: *mut c_void, note: u8, channel: u8) {
     if plugin_instance.is_null() {
         return;
     }
