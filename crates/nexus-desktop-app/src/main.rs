@@ -2,8 +2,8 @@
 //!
 //! Inicializa o aplicativo standalone com interface egui e backend CPAL.
 
-use nexus_desktop_app::DesktopApp;
 use eframe::NativeOptions;
+use nexus_desktop_app::DesktopApp;
 
 fn main() -> eframe::Result {
     let options = NativeOptions {
