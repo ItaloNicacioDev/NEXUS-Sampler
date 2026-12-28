@@ -13,10 +13,11 @@
 #![warn(missing_docs)]
 
 use crossbeam_channel::{Receiver, Sender};
-use nexus_core::{CoreResult, MidiMessage, NoteNumber, ParameterId, ParameterValue, Sample, Velocity};
+use nexus_core::{CoreError, CoreResult, MidiMessage, NoteNumber, ParameterId, ParameterValue, Sample, Velocity};
 use nexus_format_readers::UniversalReader;
 use nexus_core::SampleReader;
 use serde::{Deserialize, Serialize};
+use std::cell::UnsafeCell;
 use std::collections::HashMap;
 use std::path::PathBuf;
 use std::sync::atomic::{AtomicBool, AtomicU64, AtomicUsize, Ordering};
@@ -186,9 +187,9 @@ impl Voice {
         self.state == VoiceState::Idle || self.state == VoiceState::Finished
     }
 
-    /// Processa um frame usando streaming readers.
-    /// Não aloca memória.
-    fn process_frame(&mut self, stream_readers: &HashMap<usize, Arc<Mutex<StreamingReader>>>) -> Sample {
+    /// Processa um frame de áudio (memory ou stream).
+    /// Chamado na thread de áudio - não aloca, não usa Mutex, não faz I/O.
+    pub fn process_frame(&mut self, stream_readers: &HashMap<usize, Arc<CircularBuffer>>) -> Sample {
         if self.state == VoiceState::Idle || self.state == VoiceState::Finished {
             return 0.0;
         }
@@ -239,28 +240,31 @@ impl Voice {
         sample * self.gain * env_value
     }
 
-    fn process_stream_frame(&mut self, stream_readers: &HashMap<usize, Arc<Mutex<StreamingReader>>>) -> Sample {
+    /// Processa um frame usando streaming readers (CircularBuffer lock-free).
+    /// Não aloca memória, não usa Mutex.
+    fn process_stream_frame(&mut self, stream_readers: &HashMap<usize, Arc<CircularBuffer>>) -> Sample {
+        if self.state == VoiceState::Idle || self.state == VoiceState::Finished {
+            return 0.0;
+        }
+
         let stream_id = match self.stream_reader_id {
             Some(id) => id,
             None => return 0.0,
         };
 
-        let reader = match stream_readers.get(&stream_id) {
-            Some(r) => r,
+        let buffer = match stream_readers.get(&stream_id) {
+            Some(b) => b,
             None => return 0.0,
         };
 
         let mut out = [0.0f32; 1];
-        {
-            let mut r = reader.lock().unwrap();
-            let read = r.buffer.read(&mut out);
+        let read = buffer.read(&mut out);
 
-            if read == 0 {
-                if r.is_eof() {
-                    self.state = VoiceState::Finished;
-                }
-                return 0.0;
+        if read == 0 {
+            if buffer.is_eof() {
+                self.state = VoiceState::Finished;
             }
+            return 0.0;
         }
 
         self.stream_position += 1;
@@ -363,7 +367,7 @@ impl VoicePool {
         self.active_notes.clear();
     }
 
-    pub fn process_all(&mut self, output: &mut [Sample], stream_readers: &HashMap<usize, Arc<Mutex<StreamingReader>>>) {
+    pub fn process_all(&mut self, output: &mut [Sample], stream_readers: &HashMap<usize, Arc<CircularBuffer>>) {
         // Preenche com silêncio primeiro
         for s in output.iter_mut() {
             *s = 0.0;
@@ -477,8 +481,10 @@ impl SampleCache {
 /// Usado para reprodução de samples longos sem carregar tudo na RAM.
 /// Thread-safe: read_pos escrito pela thread de áudio, write_pos escrito pela
 /// thread de streaming. Usa operações atômicas para evitar locks.
+/// O buffer interno é UnsafeCell para permitir leitura/escrita via &self,
+/// já que a sincronização é feita exclusivamente por operações atômicas.
 pub struct CircularBuffer {
-    buffer: Vec<Sample>,
+    buffer: UnsafeCell<Vec<Sample>>,
     read_pos: AtomicUsize,
     write_pos: AtomicUsize,
     capacity: usize,
@@ -488,7 +494,7 @@ pub struct CircularBuffer {
 impl CircularBuffer {
     pub fn new(capacity: usize) -> Self {
         Self {
-            buffer: vec![0.0; capacity],
+            buffer: UnsafeCell::new(vec![0.0; capacity]),
             read_pos: AtomicUsize::new(0),
             write_pos: AtomicUsize::new(0),
             capacity,
@@ -497,8 +503,8 @@ impl CircularBuffer {
     }
 
     /// Escreve dados no buffer circular. Retorna quantos samples foram escritos.
-    /// Não aloca memória.
-    pub fn write(&mut self, data: &[Sample]) -> usize {
+    /// Não aloca memória. Thread-safe via operações atômicas.
+    pub fn write(&self, data: &[Sample]) -> usize {
         let mut written = 0;
         for &sample in data {
             let write_pos = self.write_pos.load(Ordering::Relaxed);
@@ -507,7 +513,9 @@ impl CircularBuffer {
             if next_write == read_pos {
                 break; // Buffer cheio
             }
-            self.buffer[write_pos] = sample;
+            unsafe {
+                (*self.buffer.get())[write_pos] = sample;
+            }
             self.write_pos.store(next_write, Ordering::Release);
             written += 1;
         }
@@ -515,8 +523,8 @@ impl CircularBuffer {
     }
 
     /// Lê dados do buffer circular. Retorna quantos samples foram lidos.
-    /// Não aloca memória.
-    pub fn read(&mut self, data: &mut [Sample]) -> usize {
+    /// Não aloca memória. Thread-safe via operações atômicas.
+    pub fn read(&self, data: &mut [Sample]) -> usize {
         let mut read = 0;
         for i in 0..data.len() {
             let read_pos = self.read_pos.load(Ordering::Relaxed);
@@ -528,14 +536,16 @@ impl CircularBuffer {
                     break; // Buffer vazio, mas ainda não acabou
                 }
             }
-            data[i] = self.buffer[read_pos];
+            unsafe {
+                data[i] = (*self.buffer.get())[read_pos];
+            }
             self.read_pos.store((read_pos + 1) % self.capacity, Ordering::Release);
             read += 1;
         }
         read
     }
 
-    pub fn set_eof(&mut self) {
+    pub fn set_eof(&self) {
         self.eof.store(true, Ordering::Release);
     }
 
@@ -561,6 +571,10 @@ impl CircularBuffer {
         self.eof.load(Ordering::Relaxed) && read_pos == write_pos
     }
 }
+
+// Garantir que CircularBuffer pode ser compartilhado entre threads
+unsafe impl Send for CircularBuffer {}
+unsafe impl Sync for CircularBuffer {}
 
 // ============================================================================
 // StreamingReader - Leitor de streaming para samples longos
@@ -656,7 +670,7 @@ pub enum LoadState {
 /// Permite que o chamador saiba quando o sample está disponível sem busy-wait.
 pub struct LoadHandle {
     state: Arc<Mutex<LoadState>>,
-    result_rx: Receiver<LoadResult>,
+    result_rx: Receiver<Result<SampleData, CoreError>>,
 }
 
 impl LoadHandle {
@@ -669,7 +683,7 @@ impl LoadHandle {
     /// Chamado apenas da thread de controle, NUNCA da thread de áudio.
     pub fn wait(self) -> CoreResult<SampleData> {
         match self.result_rx.recv() {
-            Ok(LoadResult { result, .. }) => result,
+            Ok(result) => result,
             Err(_) => Err(nexus_core::CoreError::IoError(
                 "Loader thread terminated".to_string(),
             )),
@@ -679,7 +693,7 @@ impl LoadHandle {
     /// Tenta receber o resultado sem bloquear. Retorna None se ainda não carregou.
     pub fn try_result(&self) -> Option<CoreResult<SampleData>> {
         match self.result_rx.try_recv() {
-            Ok(LoadResult { result, .. }) => Some(result),
+            Ok(result) => Some(result),
             Err(crossbeam_channel::TryRecvError::Empty) => None,
             Err(_) => Some(Err(nexus_core::CoreError::IoError(
                 "Loader thread terminated".to_string(),
@@ -714,7 +728,7 @@ impl SampleLoader {
                     } else {
                         LoadState::Failed
                     };
-                    let _ = state.lock().unwrap().replace(new_state);
+                    *state.lock().unwrap() = new_state;
                 }
 
                 // Atualizar cache se carregou com sucesso
@@ -910,13 +924,13 @@ impl SampleEngine {
 
         // Verificar se já está na cache principal (thread de controle, aceitável lock breve)
         {
-            let cache = self.cache.lock().unwrap();
+            let mut cache = self.cache.lock().unwrap();
             if cache.contains(&path_buf) {
                 self.stats.cache_hits.fetch_add(1, Ordering::Relaxed);
                 self.current_sample_path = Some(path.to_string());
                 // Já carregado: retornar handle já resolvido
-                let data = cache.get(&path_buf).unwrap();
-                let arc_data = Arc::new(data);
+                let data = cache.get(&path_buf).unwrap().clone();
+                let arc_data = Arc::new(data.clone());
                 {
                     let mut audio_cache = self.audio_cache.write().unwrap();
                     audio_cache.insert(path_buf, arc_data.clone());
@@ -945,8 +959,8 @@ impl SampleEngine {
         self.next_stream_id += 1;
 
         // Extrair o CircularBuffer para acesso lock-free da thread de áudio
-        let circular_buffer = Arc::new(CircularBuffer::new(reader.buffer().available().max(4096)));
-        let circular_buffer_clone = circular_buffer.clone();
+        let available = reader.buffer().available().max(4096);
+        let circular_buffer = Arc::new(CircularBuffer::new(available));
 
         // Manter o StreamingReader interno para preenchimento da thread de streaming
         let streaming_reader = Arc::new(Mutex::new(reader));
@@ -999,7 +1013,7 @@ impl SampleEngine {
             }
         };
 
-        if let Some(voice_idx) = self.voice_pool.alloc_memory(data, note, velocity, channel) {
+        if let Some(voice_idx) = self.voice_pool.alloc_memory((*data).clone(), note, velocity, channel) {
             let _ = voice_idx;
             Ok(())
         } else {
@@ -1101,7 +1115,7 @@ impl SampleEngine {
             for voice in self.voice_pool.voices.iter_mut() {
                 if !voice.is_idle() {
                     for i in 0..buffer.len() {
-                        let mut frame = voice.process_frame(&stream_readers);
+                        let mut frame = voice.process_frame(&*stream_readers);
                         frame *= vol;
                         buffer[i] += frame;
                     }
@@ -1115,11 +1129,11 @@ impl SampleEngine {
 
     fn cleanup_finished_voices(&mut self) {
         // Iteração inline sem alocação de Vec auxiliar
-        let mut i = 0;
+        let mut i: usize = 0;
         while i < self.voice_pool.voices.len() {
             if self.voice_pool.voices[i].state == VoiceState::Finished {
                 if let Some(k) = self.voice_pool.active_notes.iter()
-                    .find(|(_, v)| **v == i)
+                    .find(|(_, v)| *v == i)
                     .map(|(k, _)| *k)
                 {
                     self.voice_pool.active_notes.remove(&k);
