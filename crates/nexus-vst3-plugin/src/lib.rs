@@ -151,7 +151,8 @@ impl PluginInstance {
 
     /// Carrega um instrumento (WAV) para reprodução.
     pub fn load_instrument(&mut self, path: &str) -> CoreResult<()> {
-        self.sample_engine.load_wav(path)?;
+        // Dispara carregamento assíncrono; o handle pode ser usado para aguardar conclusão
+        let _handle = self.sample_engine.load_wav(path)?;
         self.loaded_instrument_path = Some(path.to_string());
         Ok(())
     }
