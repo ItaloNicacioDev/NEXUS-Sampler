@@ -7,15 +7,14 @@
 #![warn(missing_docs)]
 
 use cpal::traits::{DeviceTrait, HostTrait, StreamTrait};
-use crossbeam_channel::{Receiver, Sender};
+use crossbeam_channel::Sender;
 use egui::Context;
-use midir::{Ignore, MidiInput, MidiInputConnection};
-use rfd::FileDialog;
-
 use nexus_audio_engine::AudioEngine;
-use nexus_core::Sample;
+use nexus_core::{MidiMessage, Sample};
+use nexus_midi_engine::MidiEngine;
 use nexus_sample_engine::{AudioCommand, MemoryBudget, SampleEngine};
 use nexus_settings::Settings;
+use rfd::FileDialog;
 
 /// Desktop application with real-time audio and MIDI.
 pub struct DesktopApp {
@@ -24,7 +23,7 @@ pub struct DesktopApp {
     is_audio_running: bool,
     command_tx: Option<Sender<AudioCommand>>,
     stream: Option<cpal::Stream>,
-    midi_connection: Option<MidiInputConnection<()>>,
+    midi_engine: Option<MidiEngine>,
     available_midi_ports: Vec<String>,
     selected_midi_port: Option<String>,
     loaded_instrument: Option<String>,
@@ -38,7 +37,7 @@ impl DesktopApp {
             is_audio_running: false,
             command_tx: None,
             stream: None,
-            midi_connection: None,
+            midi_engine: None,
             available_midi_ports: Vec::new(),
             selected_midi_port: None,
             loaded_instrument: None,
@@ -62,11 +61,17 @@ impl DesktopApp {
         };
 
         // Pré-aloca buffer mono para evitar alocação na thread de áudio.
-        // O buffer é movido para o closure e vive enquanto o stream estiver ativo.
         let mut mono_buffer = vec![0.0f32; buffer_size as usize];
 
         // Create command channel for lock-free UI -> audio communication
         let (command_tx, command_rx) = crossbeam_channel::unbounded::<AudioCommand>();
+
+        // Create MIDI channel for MIDI input -> audio thread
+        let (midi_tx, midi_rx) = crossbeam_channel::unbounded::<MidiMessage>();
+
+        // Initialize MIDI engine
+        let mut midi_engine = MidiEngine::new(midi_tx);
+        midi_engine.start();
 
         // Initialize sample engine (moved into the audio callback closure)
         let mut se = SampleEngine::new(
@@ -75,15 +80,30 @@ impl DesktopApp {
             MemoryBudget::default(),
         );
 
+        // Store midi_engine and command_tx in self before moving into closure
+        self.midi_engine = Some(midi_engine);
+        self.command_tx = Some(command_tx);
+
         let channels_for_closure = channels;
 
         let stream = device.build_output_stream(
             &config.into(),
             move |data: &mut [f32], _: &cpal::OutputCallbackInfo| {
-                // Buffer mono pré-alocado capturado pelo closure (move)
                 let mono_slice = &mut mono_buffer;
                 let frames = data.len() / channels_for_closure;
                 let mono_len = frames.min(mono_slice.len());
+
+                // Drain all pending MIDI messages (non-blocking)
+                if let Some(ref midi_rx) = midi_rx {
+                    loop {
+                        match midi_rx.try_recv() {
+                            Ok(msg) => {
+                                se.handle_midi_event(msg);
+                            }
+                            Err(_) => break,
+                        }
+                    }
+                }
 
                 // Process commands first (lock-free try_recv - NÃO bloqueia)
                 se.process_audio_commands(&command_rx);
@@ -110,7 +130,6 @@ impl DesktopApp {
 
         stream.play()?;
         self.stream = Some(stream);
-        self.command_tx = Some(command_tx);
         self.is_audio_running = true;
 
         self.audio_engine = AudioEngine::new(nexus_audio_engine::AudioEngineConfig {
@@ -172,11 +191,15 @@ impl DesktopApp {
 
     /// Initialize MIDI input and list available ports.
     pub fn init_midi(&mut self) -> Result<(), Box<dyn std::error::Error>> {
-        let midi_in = MidiInput::new("NEXUS Sampler")?;
-        let ports = midi_in.ports();
-        self.available_midi_ports = ports
+        let midi_engine = self
+            .midi_engine
+            .as_mut()
+            .ok_or("Audio not initialized")?;
+        midi_engine.scan_ports();
+        self.available_midi_ports = midi_engine
+            .ports()
             .iter()
-            .filter_map(|p| midi_in.port_name(p).ok())
+            .map(|p| p.name.clone())
             .collect();
         Ok(())
     }
@@ -186,73 +209,21 @@ impl DesktopApp {
         &mut self,
         port_index: usize,
     ) -> Result<(), Box<dyn std::error::Error>> {
-        let midi_in = MidiInput::new("NEXUS Sampler")?;
-        let ports = midi_in.ports();
-        let port = &ports[port_index];
-        let port_name = midi_in.port_name(port)?;
-
-        let command_tx = self.command_tx.as_ref().unwrap().clone();
-
-        let conn = midi_in.connect(
-            port,
-            "nexus-midi",
-            move |_timestamp, message, _| {
-                // Parse MIDI message
-                if message.len() >= 2 {
-                    let status = message[0];
-                    let data1 = message[1];
-                    let data2 = if message.len() > 2 { message[2] } else { 0 };
-
-                    let status_high = status & 0xF0;
-                    let channel = status & 0x0F;
-
-                    match status_high {
-                        0x90 => {
-                            // Note On
-                            if data2 > 0 {
-                                let _ = command_tx.try_send(AudioCommand::NoteOn {
-                                    note: data1,
-                                    velocity: data2,
-                                    channel,
-                                });
-                            } else {
-                                let _ = command_tx.try_send(AudioCommand::NoteOff {
-                                    note: data1,
-                                    channel,
-                                });
-                            }
-                        }
-                        0x80 => {
-                            // Note Off
-                            let _ = command_tx.try_send(AudioCommand::NoteOff {
-                                note: data1,
-                                channel,
-                            });
-                        }
-                        0xB0 => {
-                            // Control Change - enviar como parâmetro se for volume (CC 7)
-                            if data1 == 7 {
-                                let vol = data2 as f32 / 127.0;
-                                let _ = command_tx
-                                    .try_send(AudioCommand::SetParameter { id: 0, value: vol });
-                            }
-                            eprintln!("MIDI CC: ch={} cc={} val={}", channel, data1, data2);
-                        }
-                        0xE0 => {
-                            // Pitch Bend (14-bit value from data1 + data2*128)
-                            let pitch_bend = ((data2 as i32) << 7 | data1 as i32) - 8192;
-                            eprintln!("MIDI Pitch Bend: ch={} val={}", channel, pitch_bend);
-                        }
-                        _ => {}
-                    }
-                }
-            },
-            (),
-        )?;
-
-        self.midi_connection = Some(conn);
-        self.selected_midi_port = Some(port_name);
+        let midi_engine = self
+            .midi_engine
+            .as_mut()
+            .ok_or("MIDI engine not initialized")?;
+        midi_engine.connect(port_index)?;
+        self.selected_midi_port = midi_engine.selected_port_name();
         Ok(())
+    }
+
+    /// Disconnect from the current MIDI port.
+    pub fn disconnect_midi(&mut self) {
+        if let Some(ref mut engine) = self.midi_engine {
+            engine.disconnect();
+        }
+        self.selected_midi_port = None;
     }
 
     pub fn is_audio_running(&self) -> bool {
