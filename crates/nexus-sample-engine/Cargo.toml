@@ -11,3 +11,4 @@ nexus-audio-engine = { workspace = true }
 nexus-format-readers = { workspace = true }
 nexus-dsp-engine = { workspace = true }
 crossbeam-channel = { workspace = true }
+serde = { workspace = true, features = ["derive"] }
