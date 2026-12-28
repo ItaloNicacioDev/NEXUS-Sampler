@@ -9,7 +9,7 @@
 use cpal::traits::{DeviceTrait, HostTrait, StreamTrait};
 use crossbeam_channel::{Receiver, Sender};
 use egui::Context;
-use midir::{MidiInput, MidiInputConnection, Ignore};
+use midir::{Ignore, MidiInput, MidiInputConnection};
 use rfd::FileDialog;
 
 use nexus_audio_engine::AudioEngine;
@@ -158,7 +158,11 @@ impl DesktopApp {
 
     /// Send a MIDI note on message to the audio thread.
     pub fn midi_note_on(&mut self, note: u8, velocity: u8, channel: u8) {
-        self.send_command(AudioCommand::NoteOn { note, velocity, channel });
+        self.send_command(AudioCommand::NoteOn {
+            note,
+            velocity,
+            channel,
+        });
     }
 
     /// Send a MIDI note off message to the audio thread.
@@ -178,7 +182,10 @@ impl DesktopApp {
     }
 
     /// Connect to a MIDI input port by index.
-    pub fn connect_midi_port(&mut self, port_index: usize) -> Result<(), Box<dyn std::error::Error>> {
+    pub fn connect_midi_port(
+        &mut self,
+        port_index: usize,
+    ) -> Result<(), Box<dyn std::error::Error>> {
         let midi_in = MidiInput::new("NEXUS Sampler")?;
         let ports = midi_in.ports();
         let port = &ports[port_index];
@@ -226,10 +233,8 @@ impl DesktopApp {
                             // Control Change - enviar como parâmetro se for volume (CC 7)
                             if data1 == 7 {
                                 let vol = data2 as f32 / 127.0;
-                                let _ = command_tx.try_send(AudioCommand::SetParameter {
-                                    id: 0,
-                                    value: vol,
-                                });
+                                let _ = command_tx
+                                    .try_send(AudioCommand::SetParameter { id: 0, value: vol });
                             }
                             eprintln!("MIDI CC: ch={} cc={} val={}", channel, data1, data2);
                         }
@@ -337,7 +342,10 @@ impl eframe::App for DesktopApp {
                             if ui.selectable_label(is_selected, port).clicked() {
                                 let port_clone = port.clone();
                                 if let Err(e) = self.connect_midi_port(i) {
-                                    ui.colored_label(egui::Color32::RED, format!("Error connecting to {}: {}", port_clone, e));
+                                    ui.colored_label(
+                                        egui::Color32::RED,
+                                        format!("Error connecting to {}: {}", port_clone, e),
+                                    );
                                 }
                             }
                         }
