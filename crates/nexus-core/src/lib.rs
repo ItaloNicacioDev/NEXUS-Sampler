@@ -40,7 +40,11 @@ pub struct NoteEvent {
 impl NoteEvent {
     pub fn from_midi(message: &MidiMessage) -> Option<Self> {
         match message {
-            MidiMessage::NoteOn { note, velocity, channel } if *velocity > 0 => Some(NoteEvent {
+            MidiMessage::NoteOn {
+                note,
+                velocity,
+                channel,
+            } if *velocity > 0 => Some(NoteEvent {
                 note: *note,
                 velocity: *velocity,
                 channel: *channel,
@@ -53,13 +57,38 @@ impl NoteEvent {
 /// A generic MIDI message.
 #[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]
 pub enum MidiMessage {
-    NoteOn { note: NoteNumber, velocity: Velocity, channel: u8 },
-    NoteOff { note: NoteNumber, velocity: Velocity, channel: u8 },
-    ControlChange { cc: CcNumber, value: CcValue, channel: u8 },
-    PitchBend { value: i16, channel: u8 },
-    AfterTouch { value: u8, channel: u8 },
-    PolyAfterTouch { note: NoteNumber, value: u8, channel: u8 },
-    ProgramChange { program: u8, channel: u8 },
+    NoteOn {
+        note: NoteNumber,
+        velocity: Velocity,
+        channel: u8,
+    },
+    NoteOff {
+        note: NoteNumber,
+        velocity: Velocity,
+        channel: u8,
+    },
+    ControlChange {
+        cc: CcNumber,
+        value: CcValue,
+        channel: u8,
+    },
+    PitchBend {
+        value: i16,
+        channel: u8,
+    },
+    AfterTouch {
+        value: u8,
+        channel: u8,
+    },
+    PolyAfterTouch {
+        note: NoteNumber,
+        value: u8,
+        channel: u8,
+    },
+    ProgramChange {
+        program: u8,
+        channel: u8,
+    },
 }
 
 /// Metadata describing a single audio sample.
