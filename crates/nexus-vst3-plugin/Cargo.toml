@@ -1,8 +1,9 @@
-# nexus-vst3-plugin - Plugin VST3/CLAP (exportação VST3 manual via C exports)
+# nexus-vst3-plugin - Plugin VST3 para NEXUS Sampler
+# Integração profissional com NIH-plug para VST3
 
 [package]
 name = "nexus-vst3-plugin"
-description = "VST3/CLAP plugin for NEXUS Sampler"
+description = "VST3 plugin for NEXUS Sampler"
 edition = "2021"
 
 [lib]
@@ -13,5 +14,12 @@ crate-type = ["cdylib"]
 nexus-core = { workspace = true }
 nexus-audio-engine = { workspace = true }
 nexus-sample-engine = { workspace = true }
+nexus-midi-engine = { workspace = true }
 serde = { workspace = true, features = ["derive"] }
 serde_json = { workspace = true }
+nih-plug-core = { workspace = true }
+nih-plug-derive = { workspace = true }
+nih-plug-vst3 = { version = "0.1" }
+crossbeam-channel = { workspace = true }
+atomic-float = { workspace = true }
+arc-swap = { workspace = true }
