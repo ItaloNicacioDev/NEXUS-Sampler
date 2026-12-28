@@ -215,6 +215,76 @@ impl PluginInstance {
         self.sample_engine.note_off(note, channel);
     }
 
+    /// Processa um evento MIDI bruto (3 bytes: status, data1, data2).
+    /// Chamado pelo host VST3 via nexus_midi_event.
+    pub fn midi_event(&mut self, status: u8, data1: u8, data2: u8) {
+        let bytes = [status, data1, data2];
+        // We need to parse the MIDI message and call handle_midi_event
+        // For now, handle common cases directly
+        let status_high = status & 0xF0;
+        let channel = status & 0x0F;
+
+        if channel > 15 {
+            return;
+        }
+
+        match status_high {
+            0x80 => {
+                // Note Off
+                self.sample_engine.note_off(data1, channel);
+            }
+            0x90 => {
+                // Note On (velocity 0 = Note Off)
+                if data2 == 0 {
+                    self.sample_engine.note_off(data1, channel);
+                } else {
+                    if let Some(ref path) = self.loaded_instrument_path {
+                        let _ = self
+                            .sample_engine
+                            .note_on_memory(path, data1, data2, channel);
+                    }
+                }
+            }
+            0xB0 => {
+                // Control Change
+                match data1 {
+                    64 => {
+                        // Sustain
+                        let on = data2 >= 64;
+                        self.sample_engine.sustain_pedal(channel, on);
+                    }
+                    120 => {
+                        self.sample_engine.all_sound_off(channel);
+                    }
+                    123 => {
+                        self.sample_engine.all_notes_off(channel);
+                    }
+                    121 => {
+                        self.sample_engine.reset_all_controllers(channel);
+                    }
+                    _ => {}
+                }
+            }
+            0xE0 => {
+                // Pitch Bend - implementation future
+                let _ = ((data2 as i32) << 7 | data1 as i32) - 8192;
+            }
+            0xA0 => {
+                // Poly AfterTouch - future
+                let _ = (data1, data2, channel);
+            }
+            0xD0 => {
+                // Channel AfterTouch - future
+                let _ = (data1, channel);
+            }
+            0xC0 => {
+                // Program Change - future
+                let _ = (data1, channel);
+            }
+            _ => {}
+        }
+    }
+
     /// Define a taxa de amostragem.
     pub fn set_sample_rate(&mut self, rate: f64) {
         // Nota: mudar sample rate em tempo real requer reinicializar o engine
@@ -472,6 +542,26 @@ pub unsafe extern "C" fn nexus_note_off(plugin_instance: *mut c_void, note: u8, 
     unsafe {
         let instance = &mut *(plugin_instance as *mut PluginInstance);
         instance.note_off(note, channel);
+    }
+}
+
+/// Processa um evento MIDI bruto via VST3.
+/// status: byte de status (0x80-0xEF)
+/// data1: primeiro byte de dados
+/// data2: segundo byte de dados
+#[no_mangle]
+pub unsafe extern "C" fn nexus_midi_event(
+    plugin_instance: *mut c_void,
+    status: u8,
+    data1: u8,
+    data2: u8,
+) {
+    if plugin_instance.is_null() {
+        return;
+    }
+    unsafe {
+        let instance = &mut *(plugin_instance as *mut PluginInstance);
+        instance.midi_event(status, data1, data2);
     }
 }
 
