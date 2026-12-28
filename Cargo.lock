@@ -2617,6 +2617,8 @@ dependencies = [
  "nexus-audio-engine",
  "nexus-core",
  "nexus-sample-engine",
+ "serde",
+ "serde_json",
 ]
 
 [[package]]
