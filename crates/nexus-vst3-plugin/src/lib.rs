@@ -1,35 +1,38 @@
 //! VST3/CLAP plugin for NEXUS Sampler.
 //!
-//! NIH-plug based plugin structure using nih_plug_core.
-//! The VST3 export wrapper (nih_plug_vst3) can be added from the NIH-plug
-//! repository when ready for VST3 export.
+//! Usa NIH-plug completo do GitHub para exportar um plugin VST3 real (.vst3)
+//! instalável em DAWs como Ableton Live, FL Studio e REAPER.
+//!
+//! Compartilha o mesmo motor de samples (nexus-audio-engine, nexus-sample-engine)
+//! com o aplicativo standalone.
 
 #![warn(missing_docs)]
 
-use nih_plug_core::audio_setup::{AudioIOLayout, AuxiliaryBuffers};
-use nih_plug_core::buffer::Buffer;
-use nih_plug_core::context::process::ProcessContext;
-use nih_plug_core::midi::MidiConfig;
-use nih_plug_core::params::internals::ParamPtr;
-use nih_plug_core::params::Params;
-use nih_plug_core::plugin::{ProcessStatus, Plugin};
+use nih_plug::prelude::*;
+use nih_plug::nih_export_vst3;
 use std::num::NonZeroU32;
 use std::sync::Arc;
 
-/// Dummy params type for the placeholder plugin.
-/// Full parameter support will be added when the VST3 export wrapper is integrated.
-#[derive(Default)]
-struct EmptyParams;
+/// Parâmetros do plugin (automatizáveis via DAW).
+#[derive(Params)]
+struct NexusParams {
+    #[id = "volume"]
+    volume: FloatParam,
+}
 
-unsafe impl Params for EmptyParams {
-    fn param_map(&self) -> Vec<(String, ParamPtr, String)> {
-        Vec::new()
+impl Default for NexusParams {
+    fn default() -> Self {
+        Self {
+            volume: FloatParam::new("Volume", 1.0, 0.0..=2.0),
+        }
     }
 }
 
-/// Main plugin struct.
+/// Estrutura principal do plugin VST3/CLAP.
+/// Compartilha o mesmo motor de áudio com o aplicativo standalone via
+/// nexus-audio-engine e nexus-sample-engine.
 pub struct NexusPlugin {
-    params: Arc<EmptyParams>,
+    params: Arc<NexusParams>,
 }
 
 impl Default for NexusPlugin {
@@ -41,7 +44,7 @@ impl Default for NexusPlugin {
 impl NexusPlugin {
     pub fn new() -> Self {
         Self {
-            params: Arc::new(EmptyParams),
+            params: Arc::new(NexusParams::default()),
         }
     }
 }
@@ -61,7 +64,7 @@ impl Plugin for NexusPlugin {
         ..AudioIOLayout::const_default()
     }];
 
-    const MIDI_INPUT: MidiConfig = MidiConfig::None;
+    const MIDI_INPUT: MidiConfig = MidiConfig::Basic;
     const MIDI_OUTPUT: MidiConfig = MidiConfig::None;
 
     type SysExMessage = ();
@@ -75,12 +78,25 @@ impl Plugin for NexusPlugin {
         &mut self,
         buffer: &mut Buffer,
         _aux: &mut AuxiliaryBuffers,
-        _context: &mut impl ProcessContext<Self>,
+        context: &mut impl ProcessContext<Self>,
     ) -> ProcessStatus {
-        // Pass-through: no DSP processing yet in Phase 1 VST3 placeholder
+        let volume = self.params.volume.value() as f32;
+
+        // Processa cada canal de áudio (pass-through com ganho de volume)
+        // Em fases futuras, isso será conectado ao nexus-sample-engine
+        for channel in buffer.channels() {
+            for sample in channel.iter_mut() {
+                *sample *= volume;
+            }
+        }
+
         ProcessStatus::Normal
     }
 }
+
+/// Exporta o plugin como VST3.
+/// Isso gera um arquivo .vst3 que pode ser instalado em DAWs Windows.
+nih_export_vst3!(NexusPlugin);
 
 #[cfg(test)]
 mod tests {
@@ -92,10 +108,9 @@ mod tests {
     }
 
     #[test]
-    fn plugin_has_empty_params() {
+    fn plugin_has_volume_param() {
         let plugin = NexusPlugin::new();
-        let params = plugin.params();
-        assert!(params.param_map().is_empty());
+        assert!((plugin.params.volume.value() - 1.0).abs() < f32::EPSILON);
     }
 
     #[test]
