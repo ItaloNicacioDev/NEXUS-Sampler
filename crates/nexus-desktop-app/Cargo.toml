@@ -6,7 +6,7 @@ description = "Desktop application for NEXUS Sampler"
 edition = "2024"
 
 [[bin]]
-name = "NEXUS Sampler"
+name = "nexus_sampler"
 path = "src/main.rs"
 
 [dependencies]
