@@ -10,13 +10,13 @@
 #![warn(missing_docs)]
 
 use nexus_audio_engine::AudioEngine;
-use nexus_core::{Sample, SampleRate};
+use nexus_core::Sample;
 use std::num::NonZeroU32;
-use std::sync::{Arc, Mutex};
+use std::sync::{Arc, Mutex, atomic::AtomicU32};
 use std::ffi::c_void;
 
 /// Plugin factory GUID (CLSID do NEXUS Sampler)
-pub const PLUGIN_CLSID: [u8; 16] = *b"NEXUSSAMPL0001";
+pub const PLUGIN_CLSID: [u8; 16] = *b"NEXUSSAMPL0001  ";
 
 /// Factory class GUID
 pub const FACTORY_CLSID: [u8; 16] = *b"NEXUSFACTORY0001";
@@ -200,21 +200,21 @@ impl PluginFactory {
 
 /// Entry point do VST3 - retorna a fábrica de plugins.
 /// O host VST3 chama esta função para carregar o plugin.
-#[no_mangle]
-pub extern "C" fn GetPluginFactory() -> *mut c_void {
+#[unsafe(no_mangle)]
+pub unsafe extern "C" fn GetPluginFactory() -> *mut c_void {
     let factory = Box::new(PluginFactory::new());
     Box::into_raw(factory) as *mut c_void
 }
 
 /// Versão do plugin VST3
-#[no_mangle]
-pub extern "C" fn GetPluginFactoryVersion() -> u32 {
+#[unsafe(no_mangle)]
+pub unsafe extern "C" fn GetPluginFactoryVersion() -> u32 {
     1
 }
 
 /// Identificador do plugin (para o host identificar o tipo de plugin)
-#[no_mangle]
-pub extern "C" fn GetPluginFactoryIdentifier() -> *const u8 {
+#[unsafe(no_mangle)]
+pub unsafe extern "C" fn GetPluginFactoryIdentifier() -> *const u8 {
     b"com.nexus-sampler.vst3\0".as_ptr()
 }
 
@@ -226,8 +226,8 @@ pub extern "C" fn GetPluginFactoryIdentifier() -> *const u8 {
 /// buffer: ponteiro para array de canais (cada canal é um slice de f32)
 /// num_channels: número de canais
 /// num_samples: número de samples por canal
-#[no_mangle]
-pub extern "C" fn nexus_process(
+#[unsafe(no_mangle)]
+pub unsafe extern "C" fn nexus_process(
     plugin_instance: *mut c_void,
     buffer: *mut *mut f32,
     num_channels: u32,
@@ -252,8 +252,8 @@ pub extern "C" fn nexus_process(
 }
 
 /// Define um parâmetro do plugin (chamado pelo host via IEditController)
-#[no_mangle]
-pub extern "C" fn nexus_set_parameter(
+#[unsafe(no_mangle)]
+pub unsafe extern "C" fn nexus_set_parameter(
     plugin_instance: *mut c_void,
     param_id: u32,
     value: f64,
@@ -266,8 +266,8 @@ pub extern "C" fn nexus_set_parameter(
 }
 
 /// Obtém um parâmetro do plugin
-#[no_mangle]
-pub extern "C" fn nexus_get_parameter(
+#[unsafe(no_mangle)]
+pub unsafe extern "C" fn nexus_get_parameter(
     plugin_instance: *mut c_void,
     param_id: u32,
 ) -> f64 {
@@ -279,15 +279,15 @@ pub extern "C" fn nexus_get_parameter(
 }
 
 /// Cria uma nova instância do plugin
-#[no_mangle]
-pub extern "C" fn nexus_create_instance() -> *mut c_void {
+#[unsafe(no_mangle)]
+pub unsafe extern "C" fn nexus_create_instance() -> *mut c_void {
     let instance = Box::new(PluginInstance::new());
     Box::into_raw(instance) as *mut c_void
 }
 
 /// Destroi uma instância do plugin
-#[no_mangle]
-pub extern "C" fn nexus_destroy_instance(plugin_instance: *mut c_void) {
+#[unsafe(no_mangle)]
+pub unsafe extern "C" fn nexus_destroy_instance(plugin_instance: *mut c_void) {
     if !plugin_instance.is_null() {
         unsafe {
             let _ = Box::from_raw(plugin_instance as *mut PluginInstance);
@@ -296,8 +296,8 @@ pub extern "C" fn nexus_destroy_instance(plugin_instance: *mut c_void) {
 }
 
 /// Define a taxa de amostragem
-#[no_mangle]
-pub extern "C" fn nexus_set_sample_rate(plugin_instance: *mut c_void, rate: f64) {
+#[unsafe(no_mangle)]
+pub unsafe extern "C" fn nexus_set_sample_rate(plugin_instance: *mut c_void, rate: f64) {
     if plugin_instance.is_null() {
         return;
     }
@@ -306,8 +306,8 @@ pub extern "C" fn nexus_set_sample_rate(plugin_instance: *mut c_void, rate: f64)
 }
 
 /// Define o tamanho do buffer
-#[no_mangle]
-pub extern "C" fn nexus_set_block_size(plugin_instance: *mut c_void, size: u32) {
+#[unsafe(no_mangle)]
+pub unsafe extern "C" fn nexus_set_block_size(plugin_instance: *mut c_void, size: u32) {
     if plugin_instance.is_null() {
         return;
     }
@@ -316,8 +316,8 @@ pub extern "C" fn nexus_set_block_size(plugin_instance: *mut c_void, size: u32) 
 }
 
 /// Ativa/desativa o plugin
-#[no_mangle]
-pub extern "C" fn nexus_set_active(plugin_instance: *mut c_void, active: i32) {
+#[unsafe(no_mangle)]
+pub unsafe extern "C" fn nexus_set_active(plugin_instance: *mut c_void, active: i32) {
     if plugin_instance.is_null() {
         return;
     }
