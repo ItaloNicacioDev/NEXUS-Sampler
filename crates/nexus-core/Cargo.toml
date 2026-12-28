@@ -3,7 +3,7 @@
 [package]
 name = "nexus-core"
 description = "Core types, standardized traits, and error definitions for NEXUS Sampler"
-edition = "2024"
+edition = "2021"
 
 [dependencies]
 serde = { workspace = true, features = ["derive"] }
