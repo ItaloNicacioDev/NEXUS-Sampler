@@ -9,7 +9,12 @@
 #![warn(missing_docs)]
 
 use hound;
-use nexus_core::{CoreResult, InstrumentDefinition, Sample, SampleMetadata};
+use nexus_core::{
+    CoreResult, InstrumentDefinition, Sample, SampleMetadata, ZoneDefinition,
+    KeyswitchDefinition, RoundRobinGroup, PlaybackParameters, VelocityLayer,
+    ArticulationDefinition, EnvelopeDefinition, FilterDefinition, CcMapping,
+};
+use std::collections::HashMap;
 use std::io::{Cursor, Read, Seek};
 use std::path::Path;
 
@@ -335,7 +340,7 @@ impl nexus_core::InstrumentReader for SfzReader {
             let line = line.trim();
 
             // Skip empty lines and comments
-            if line.is_empty() || line.starts_with('#') || line.starts_with('//') {
+            if line.is_empty() || line.starts_with('#') || line.starts_with("//") {
                 continue;
             }
 
@@ -450,10 +455,10 @@ fn parse_region(
         hivel,
         pitch_keycenter,
         sample_path,
-        sample_offset_frames: offset as u64,
-        sample_length_frames: end.map(|e| e as u64),
-        loop_start: loop_start.map(|l| l as u64),
-        loop_end: loop_end.map(|l| l as u64),
+        sample_offset_frames: params.get("offset").and_then(|e| e.parse::<u64>().ok()),
+        sample_length_frames: params.get("end").and_then(|e| e.parse::<u64>().ok()),
+        loop_start: params.get("loop_start").and_then(|l| l.parse::<u64>().ok()),
+        loop_end: params.get("loop_end").and_then(|l| l.parse::<u64>().ok()),
         articulation,
         round_robin_group: params.get("rr_group").cloned(),
         keyswitch_note: params.get("sw_lokey").and_then(|v| v.parse().ok()),
@@ -476,7 +481,7 @@ fn parse_keyswitch(params: &HashMap<String, String>) -> Option<KeyswitchDefiniti
 /// Parse a round robin group definition.
 fn parse_round_robin_group(params: &HashMap<String, String>) -> Option<RoundRobinGroup> {
     let rr_group = params.get("rr_group")?.clone();
-    let rr_key = params.get("rr_key").and_then(|v| v.parse().ok()).unwrap_or(0);
+    let _rr_key = params.get("rr_key").and_then(|v| v.parse::<u32>().ok()).unwrap_or(0);
 
     Some(RoundRobinGroup {
         name: rr_group,
