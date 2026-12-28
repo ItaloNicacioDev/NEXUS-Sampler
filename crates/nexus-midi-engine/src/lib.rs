@@ -40,8 +40,6 @@ impl MidiEngine {
     }
 }
 
-
-
 #[cfg(test)]
 mod tests {
     use super::*;
@@ -52,5 +50,4 @@ mod tests {
         let engine = MidiEngine::new(tx);
         assert!(!engine.is_running());
     }
-
-    }
+}
