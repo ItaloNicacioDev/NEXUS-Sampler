@@ -25,6 +25,18 @@ pub type CcNumber = u8;
 /// A MIDI controller value (0-127).
 pub type CcValue = u8;
 
+/// MIDI Controller Change numbers (standard MIDI CCs).
+pub mod cc {
+    /// Sustain Pedal
+    pub const SUSTAIN: u8 = 64;
+    /// All Sound Off
+    pub const ALL_SOUND_OFF: u8 = 120;
+    /// Reset All Controllers
+    pub const RESET_ALL_CONTROLLERS: u8 = 121;
+    /// All Notes Off
+    pub const ALL_NOTES_OFF: u8 = 123;
+}
+
 /// A unique identifier for an automatable parameter.
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Hash, Serialize, Deserialize)]
 pub struct ParameterId(pub u32);
@@ -45,6 +57,25 @@ impl NoteEvent {
                 velocity,
                 channel,
             } if *velocity > 0 => Some(NoteEvent {
+                note: *note,
+                velocity: *velocity,
+                channel: *channel,
+            }),
+            // Note On com velocity zero é interpretado como Note Off
+            MidiMessage::NoteOn {
+                note,
+                velocity: 0,
+                channel,
+            } => Some(NoteEvent {
+                note: *note,
+                velocity: 0,
+                channel: *channel,
+            }),
+            MidiMessage::NoteOff {
+                note,
+                velocity,
+                channel,
+            } => Some(NoteEvent {
                 note: *note,
                 velocity: *velocity,
                 channel: *channel,
@@ -87,6 +118,18 @@ pub enum MidiMessage {
     },
     ProgramChange {
         program: u8,
+        channel: u8,
+    },
+    /// All Notes Off (CC 123) - para todas as notas em um canal
+    AllNotesOff {
+        channel: u8,
+    },
+    /// All Sound Off (CC 120) - silencia imediatamente todos os sons em um canal
+    AllSoundOff {
+        channel: u8,
+    },
+    /// Reset All Controllers (CC 121) - reseta todos os controladores em um canal
+    ResetAllControllers {
         channel: u8,
     },
 }
