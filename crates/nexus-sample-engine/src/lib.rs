@@ -1144,15 +1144,14 @@ mod tests {
 
         let (_cmd_tx, cmd_rx) = crossbeam_channel::unbounded::<AudioCommand>();
         let mut loaded = false;
-        for i in 0..20000 {
+        for i in 0..5000 {
             se.process_commands(&cmd_rx);
-            let _ = se.load_wav(path);
             if se.note_on_memory(path, 60, 100, 0).is_ok() {
                 loaded = true;
                 println!("DIAG async loaded at iteration {}", i);
                 break;
             }
-            std::thread::sleep(std::time::Duration::from_millis(1));
+            std::thread::yield_now();
         }
         println!("DIAG async loaded={} active_voices={}", loaded, se.active_voices());
         assert!(loaded, "async not loaded");
