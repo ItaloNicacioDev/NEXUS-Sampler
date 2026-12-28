@@ -84,6 +84,7 @@ ncw = "0.1"
 # Concurrency / lock-free
 crossbeam-channel = "0.5"
 atomic-float = { package = "atomic_float", version = "1" }
+arc-swap = "1.6"
 
 # Testing
 # Will be added per crate as needed
