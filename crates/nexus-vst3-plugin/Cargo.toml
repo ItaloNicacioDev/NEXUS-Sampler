@@ -13,3 +13,5 @@ crate-type = ["cdylib"]
 nexus-core = { workspace = true }
 nexus-audio-engine = { workspace = true }
 nexus-sample-engine = { workspace = true }
+serde = { workspace = true, features = ["derive"] }
+serde_json = { workspace = true }
