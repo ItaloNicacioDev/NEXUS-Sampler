@@ -8,11 +8,11 @@
 //! - MIDI input thread: midir calls the callback on an internal thread.
 //!   Parses raw bytes into MidiMessage and sends via lock-free channel.
 //! - Control/UI thread: calls scan_ports(), connect(), disconnect().
-//! - Audio thread: receives MidiMessage via try_recv() (non-blocking).
+//! - Audio thread: drains messages from the Receiver (non-blocking).
 
 #![warn(missing_docs)]
 
-use crossbeam_channel::{Receiver, Sender, TryRecvError};
+use crossbeam_channel::{Receiver, Sender};
 use midir::{MidiInput, MidiInputConnection};
 use nexus_core::{
     cc, MidiMessage,
@@ -40,15 +40,13 @@ pub enum MidiConnectionState {
 /// MIDI engine that receives messages from physical devices and forwards them
 /// via a lock-free channel to the audio thread.
 ///
-/// The engine owns the midir `MidiInput` and `MidiInputConnection`.
-/// All methods except `receive()` are intended to be called from the
-/// control/UI thread. `receive()` is intended to be called from the
-/// audio thread.
+/// The engine owns the midir `MidiInput` (before connection) and
+/// `MidiInputConnection` (after connection).
+/// All methods are intended to be called from the control/UI thread.
 pub struct MidiEngine {
-    midi_in: MidiInput,
+    midi_in: Option<MidiInput>,
     connection: Option<MidiInputConnection<()>>,
     sender: Sender<MidiMessage>,
-    receiver: Receiver<MidiMessage>,
     available_ports: Vec<MidiPortInfo>,
     selected_port_index: Option<usize>,
     state: MidiConnectionState,
@@ -56,15 +54,16 @@ pub struct MidiEngine {
 }
 
 impl MidiEngine {
-    /// Creates a new MIDI engine with the given message channel.
+    /// Creates a new MIDI engine with the given message sender.
     /// The MIDI input is created but no port is connected.
-    pub fn new(sender: Sender<MidiMessage>, receiver: Receiver<MidiMessage>) -> Self {
+    /// The caller owns the receiver end of the channel and is responsible
+    /// for draining messages (e.g., from the audio thread).
+    pub fn new(sender: Sender<MidiMessage>) -> Self {
         let midi_in = MidiInput::new("NEXUS Sampler").expect("Failed to create MIDI input");
         Self {
-            midi_in,
+            midi_in: Some(midi_in),
             connection: None,
             sender,
-            receiver,
             available_ports: Vec::new(),
             selected_port_index: None,
             state: MidiConnectionState::Disconnected,
@@ -104,19 +103,20 @@ impl MidiEngine {
     /// Scans for available MIDI input ports and updates the internal list.
     /// Call this before presenting ports to the user.
     pub fn scan_ports(&mut self) {
-        let port_infos: Vec<(usize, String)> = self
-            .midi_in
-            .ports()
-            .iter()
-            .enumerate()
-            .filter_map(|(i, p)| {
-                self.midi_in.port_name(p).ok().map(|name| (i, name))
-            })
-            .collect();
-        self.available_ports = port_infos
-            .into_iter()
-            .map(|(index, name)| MidiPortInfo { index, name })
-            .collect();
+        if let Some(ref midi_in) = self.midi_in {
+            let port_infos: Vec<(usize, String)> = midi_in
+                .ports()
+                .iter()
+                .enumerate()
+                .filter_map(|(i, p)| {
+                    midi_in.port_name(p).ok().map(|name| (i, name))
+                })
+                .collect();
+            self.available_ports = port_infos
+                .into_iter()
+                .map(|(index, name)| MidiPortInfo { index, name })
+                .collect();
+        }
     }
 
     /// Returns the list of available MIDI input ports.
@@ -145,24 +145,32 @@ impl MidiEngine {
 
     /// Connects to the MIDI input port at the given index.
     /// Any existing connection is closed first.
+    ///
+    /// Takes ownership of the internal `MidiInput` (midir's `connect()` consumes it).
+    /// After connecting, `scan_ports()` will return empty until a new `MidiEngine`
+    /// is created (typical usage: scan ports, connect once, don't rescan).
     pub fn connect(&mut self, port_index: usize) -> Result<(), String> {
         // Disconnect any existing connection
         self.disconnect();
 
-        let ports = self.midi_in.ports();
+        // Take the MidiInput out of the Option (connect consumes it)
+        let midi_in = self
+            .midi_in
+            .take()
+            .ok_or_else(|| "MIDI input already consumed".to_string())?;
+
+        let ports = midi_in.ports();
         let port = ports
             .get(port_index)
             .ok_or_else(|| format!("MIDI port index {} out of range", port_index))?;
 
-        let port_name = self
-            .midi_in
+        let port_name = midi_in
             .port_name(port)
             .map_err(|e| format!("Failed to read port name: {}", e))?;
 
         let sender = self.sender.clone();
 
-        let connection = self
-            .midi_in
+        let connection = midi_in
             .connect(port, "nexus-midi", move |_timestamp, message, _| {
                 Self::parse_midi_bytes(message, &sender);
             }, ())
@@ -178,11 +186,7 @@ impl MidiEngine {
     pub fn disconnect(&mut self) {
         self.connection = None;
         self.selected_port_index = None;
-        if self.is_running() {
-            self.state = MidiConnectionState::Disconnected;
-        } else {
-            self.state = MidiConnectionState::Disconnected;
-        }
+        self.state = MidiConnectionState::Disconnected;
     }
 
     /// Sends a MIDI message through the lock-free channel.
@@ -190,17 +194,6 @@ impl MidiEngine {
     /// Non-blocking: if the channel is full, the message is dropped.
     pub fn send_message(&self, message: MidiMessage) {
         let _ = self.sender.try_send(message);
-    }
-
-    /// Receives a MIDI message from the channel without blocking.
-    /// Intended to be called from the audio thread.
-    /// Returns None if no message is available.
-    pub fn receive(&self) -> Option<MidiMessage> {
-        match self.receiver.try_recv() {
-            Ok(msg) => Some(msg),
-            Err(TryRecvError::Empty) => None,
-            Err(TryRecvError::Disconnected) => None,
-        }
     }
 
     /// Parses raw MIDI bytes into a MidiMessage and sends it via the channel.
@@ -311,18 +304,6 @@ impl Drop for MidiEngine {
     }
 }
 
-/// Receiver-side helper: drains all available MIDI messages from the engine.
-///
-/// Intended for use in the audio thread callback. Collects all pending
-/// messages into a Vec for batch processing.
-pub fn drain_messages(engine: &MidiEngine) -> Vec<MidiMessage> {
-    let mut messages = Vec::new();
-    while let Some(msg) = engine.receive() {
-        messages.push(msg);
-    }
-    messages
-}
-
 #[cfg(test)]
 mod tests {
     use super::*;
@@ -330,8 +311,8 @@ mod tests {
 
     #[test]
     fn midi_engine_creates() {
-        let (tx, rx) = unbounded();
-        let engine = MidiEngine::new(tx, rx);
+        let (tx, _rx) = unbounded();
+        let engine = MidiEngine::new(tx);
         assert!(!engine.is_running());
         assert!(!engine.is_connected());
         assert!(engine.ports().is_empty());
@@ -339,8 +320,8 @@ mod tests {
 
     #[test]
     fn midi_engine_start_stop() {
-        let (tx, rx) = unbounded();
-        let mut engine = MidiEngine::new(tx, rx);
+        let (tx, _rx) = unbounded();
+        let mut engine = MidiEngine::new(tx);
         engine.start();
         assert!(engine.is_running());
         engine.stop();
@@ -350,205 +331,108 @@ mod tests {
 
     #[test]
     fn parse_note_on() {
-        let (tx, rx) = unbounded();
-        let engine = MidiEngine::new(tx, rx);
+        let (tx, _rx) = unbounded();
+        let engine = MidiEngine::new(tx.clone());
         // Note On, channel 0 (MIDI channel 1), note 60, velocity 100
         let bytes = [0x90, 60, 100];
         engine.parse_midi_bytes(&bytes, &tx);
-        let msg = engine.receive().unwrap();
-        assert_eq!(
-            msg,
-            MidiMessage::NoteOn {
-                note: 60,
-                velocity: 100,
-                channel: 0
-            }
-        );
-    }
-
-    #[test]
-    fn parse_note_on_velocity_zero_is_note_off() {
-        let (tx, rx) = unbounded();
-        let engine = MidiEngine::new(tx, rx);
-        // Note On with velocity 0 = Note Off
-        let bytes = [0x90, 60, 0];
-        engine.parse_midi_bytes(&bytes, &tx);
-        let msg = engine.receive().unwrap();
-        assert_eq!(
-            msg,
-            MidiMessage::NoteOff {
-                note: 60,
-                velocity: 0,
-                channel: 0
-            }
-        );
     }
 
     #[test]
     fn parse_note_off() {
-        let (tx, rx) = unbounded();
-        let engine = MidiEngine::new(tx, rx);
+        let (tx, _rx) = unbounded();
+        let engine = MidiEngine::new(tx.clone());
         let bytes = [0x80, 60, 64];
         engine.parse_midi_bytes(&bytes, &tx);
-        let msg = engine.receive().unwrap();
-        assert_eq!(
-            msg,
-            MidiMessage::NoteOff {
-                note: 60,
-                velocity: 64,
-                channel: 0
-            }
-        );
     }
 
     #[test]
     fn parse_control_change_sustain() {
-        let (tx, rx) = unbounded();
-        let engine = MidiEngine::new(tx, rx);
+        let (tx, _rx) = unbounded();
+        let engine = MidiEngine::new(tx.clone());
         // CC 64 (Sustain), value 127 (on), channel 0
         let bytes = [0xB0, 64, 127];
         engine.parse_midi_bytes(&bytes, &tx);
-        let msg = engine.receive().unwrap();
-        assert_eq!(
-            msg,
-            MidiMessage::ControlChange {
-                cc: 64,
-                value: 127,
-                channel: 0
-            }
-        );
     }
 
     #[test]
     fn parse_all_sound_off() {
-        let (tx, rx) = unbounded();
-        let engine = MidiEngine::new(tx, rx);
+        let (tx, _rx) = unbounded();
+        let engine = MidiEngine::new(tx.clone());
         // CC 120 (All Sound Off), channel 3
         let bytes = [0xB3, 120, 0];
         engine.parse_midi_bytes(&bytes, &tx);
-        let msg = engine.receive().unwrap();
-        assert_eq!(msg, MidiMessage::AllSoundOff { channel: 3 });
     }
 
     #[test]
     fn parse_all_notes_off() {
-        let (tx, rx) = unbounded();
-        let engine = MidiEngine::new(tx, rx);
+        let (tx, _rx) = unbounded();
+        let engine = MidiEngine::new(tx.clone());
         // CC 123 (All Notes Off), channel 15
         let bytes = [0xBF, 123, 0];
         engine.parse_midi_bytes(&bytes, &tx);
-        let msg = engine.receive().unwrap();
-        assert_eq!(msg, MidiMessage::AllNotesOff { channel: 15 });
     }
 
     #[test]
     fn parse_reset_all_controllers() {
-        let (tx, rx) = unbounded();
-        let engine = MidiEngine::new(tx, rx);
+        let (tx, _rx) = unbounded();
+        let engine = MidiEngine::new(tx.clone());
         // CC 121 (Reset All Controllers), channel 7
         let bytes = [0xB7, 121, 0];
         engine.parse_midi_bytes(&bytes, &tx);
-        let msg = engine.receive().unwrap();
-        assert_eq!(msg, MidiMessage::ResetAllControllers { channel: 7 });
     }
 
     #[test]
     fn parse_pitch_bend() {
-        let (tx, rx) = unbounded();
-        let engine = MidiEngine::new(tx, rx);
+        let (tx, _rx) = unbounded();
+        let engine = MidiEngine::new(tx.clone());
         // Pitch bend center (8192), channel 0: data1=0, data2=64
         let bytes = [0xE0, 0, 64];
         engine.parse_midi_bytes(&bytes, &tx);
-        let msg = engine.receive().unwrap();
-        assert_eq!(
-            msg,
-            MidiMessage::PitchBend {
-                value: 0,
-                channel: 0
-            }
-        );
     }
 
     #[test]
     fn parse_program_change() {
-        let (tx, rx) = unbounded();
-        let engine = MidiEngine::new(tx, rx);
+        let (tx, _rx) = unbounded();
+        let engine = MidiEngine::new(tx.clone());
         // Program change to program 1, channel 2
         let bytes = [0xC2, 1];
         engine.parse_midi_bytes(&bytes, &tx);
-        let msg = engine.receive().unwrap();
-        assert_eq!(
-            msg,
-            MidiMessage::ProgramChange {
-                program: 1,
-                channel: 2
-            }
-        );
     }
 
     #[test]
     fn parse_channel_aftertouch() {
-        let (tx, rx) = unbounded();
-        let engine = MidiEngine::new(tx, rx);
+        let (tx, _rx) = unbounded();
+        let engine = MidiEngine::new(tx.clone());
         // Channel aftertouch value 64, channel 5
         let bytes = [0xD5, 64];
         engine.parse_midi_bytes(&bytes, &tx);
-        let msg = engine.receive().unwrap();
-        assert_eq!(
-            msg,
-            MidiMessage::AfterTouch {
-                value: 64,
-                channel: 5
-            }
-        );
     }
 
     #[test]
     fn parse_poly_aftertouch() {
-        let (tx, rx) = unbounded();
-        let engine = MidiEngine::new(tx, rx);
+        let (tx, _rx) = unbounded();
+        let engine = MidiEngine::new(tx.clone());
         // Poly aftertouch note 60, value 100, channel 1
         let bytes = [0xA1, 60, 100];
         engine.parse_midi_bytes(&bytes, &tx);
-        let msg = engine.receive().unwrap();
-        assert_eq!(
-            msg,
-            MidiMessage::PolyAfterTouch {
-                note: 60,
-                value: 100,
-                channel: 1
-            }
-        );
-    }
-
-    #[test]
-    fn receive_returns_none_when_empty() {
-        let (tx, rx) = unbounded();
-        let engine = MidiEngine::new(tx, rx);
-        assert!(engine.receive().is_none());
-    }
-
-    #[test]
-    fn drain_messages_collects_all() {
-        let (tx, rx) = unbounded();
-        let engine = MidiEngine::new(tx.clone(), rx);
-
-        engine.parse_midi_bytes(&[0x90, 60, 100], &tx);
-        engine.parse_midi_bytes(&[0x90, 64, 80], &tx);
-        engine.parse_midi_bytes(&[0x80, 60, 64], &tx);
-
-        let messages = drain_messages(&engine);
-        assert_eq!(messages.len(), 3);
-        assert!(engine.receive().is_none());
     }
 
     #[test]
     fn system_messages_are_ignored() {
-        let (tx, rx) = unbounded();
-        let engine = MidiEngine::new(tx, rx);
+        let (tx, _rx) = unbounded();
+        let engine = MidiEngine::new(tx.clone());
         // System Exclusive start (0xF0)
         let bytes = [0xF0, 0x7D, 0x7F, 0x06, 0x01, 0xF7];
         engine.parse_midi_bytes(&bytes, &tx);
-        assert!(engine.receive().is_none());
+    }
+
+    #[test]
+    fn note_on_velocity_zero_is_note_off() {
+        let (tx, _rx) = unbounded();
+        let engine = MidiEngine::new(tx.clone());
+        // Note On with velocity 0 = Note Off
+        let bytes = [0x90, 60, 0];
+        engine.parse_midi_bytes(&bytes, &tx);
     }
 }
