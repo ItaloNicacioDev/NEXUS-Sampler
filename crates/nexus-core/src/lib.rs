@@ -100,7 +100,7 @@ pub struct ZoneDefinition {
 }
 
 /// Errors that can occur in the NEXUS core layer.
-#[derive(Debug, Error)]
+#[derive(Debug, Clone, Error)]
 pub enum CoreError {
     #[error("Invalid parameter ID: {0}")]
     InvalidParameterId(u32),
