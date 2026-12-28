@@ -1276,7 +1276,7 @@ mod tests {
         let mut se = SampleEngine::new(44100, 16, MemoryBudget::default());
 
         // Carregar sample (assíncrono)
-        se.load_wav(path).unwrap();
+        let _handle = se.load_wav(path).unwrap();
 
         // Processar comandos múltiplas vezes para permitir carregamento assíncrono.
         // Cede CPU à thread de carregador a cada iteração, para que o carregamento
@@ -1286,7 +1286,7 @@ mod tests {
         let (_cmd_tx, cmd_rx) = crossbeam_channel::unbounded::<AudioCommand>();
         let mut loaded = false;
         for _ in 0..5000 {
-            se.process_commands(&cmd_rx);
+            se.process_audio_commands(&cmd_rx);
             if se.note_on_memory(path, 60, 100, 0).is_ok() {
                 loaded = true;
                 break;
