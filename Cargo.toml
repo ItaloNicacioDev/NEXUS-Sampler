@@ -74,7 +74,9 @@ rfd = "0.14"
 
 # File dialog (Windows native)
 
-# Plugin
+# Plugin (NIH-plug completo do GitHub para VST3 export)
+nih-plug = { git = "https://github.com/robbert-vdh/nih-plug", rev = "main" }
+nih-plug-egui = { git = "https://github.com/robbert-vdh/nih-plug", rev = "main", package = "nih_plug_egui" }
 nih-plug-core = { package = "nih_plug_core", version = "0.1" }
 nih-plug-derive = { package = "nih_plug_derive", version = "0.1.1" }
 
