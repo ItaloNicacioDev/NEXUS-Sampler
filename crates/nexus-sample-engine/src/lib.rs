@@ -41,6 +41,8 @@ pub enum AudioCommand {
     NoteOn { note: u8, velocity: u8, channel: u8 },
     NoteOff { note: u8, channel: u8 },
     SetParameter { id: u32, value: f32 },
+    /// Qualquer mensagem MIDI recebida de um dispositivo físico ou host VST3.
+    MidiEvent(nexus_core::MidiMessage),
 }
 
 /// Orçamento de memória para um instrumento (em bytes).
@@ -187,6 +189,13 @@ impl Voice {
         self.stream_cursor = None;
     }
 
+    /// Inicia a fase de release (sustain off) sem marcar a voz como idle imediatamente.
+    /// A voz continua produzindo áudio durante o release envelope do ADSR.
+    /// Chamado quando o pedal de sustain é solto enquanto a nota está sustentada.
+    pub fn sustain_release(&mut self) {
+        self.adsr.note_off();
+    }
+
     pub fn is_idle(&self) -> bool {
         self.state == VoiceState::Idle || self.state == VoiceState::Finished
     }
@@ -291,6 +300,10 @@ pub struct VoicePool {
     max_voices: usize,
     /// Mapeamento (note, channel) -> índice da voz ativa
     active_notes: HashMap<(u8, u8), usize>,
+    /// Estado do pedal de sustain por canal MIDI (0-15).
+    sustain_pedal: [bool; 16],
+    /// Notas mantidas pelo sustain: (note, channel) -> índices de vozes
+    sustained_notes: HashMap<(u8, u8), Vec<usize>>,
 }
 
 impl VoicePool {
@@ -300,6 +313,8 @@ impl VoicePool {
             voices,
             max_voices,
             active_notes: HashMap::new(),
+            sustain_pedal: [false; 16],
+            sustained_notes: HashMap::new(),
         }
     }
 
@@ -310,7 +325,24 @@ impl VoicePool {
         velocity: u8,
         channel: u8,
     ) -> Option<usize> {
-        // Se já há uma voz tocando esta nota/canal, roubá-la
+        if channel as usize >= 16 {
+            return None;
+        }
+
+        // Se uma nota com esta nota/canal está sendo sustentada, trazê-la de volta
+        if let Some(mut indices) = self.sustained_notes.remove(&(note, channel)) {
+            if let Some(&idx) = indices.first() {
+                // Para qualquer voz extra (não deve acontecer para mesma nota/canal)
+                for &extra_idx in indices.iter().skip(1) {
+                    self.voices[extra_idx].stop();
+                }
+                self.active_notes.insert((note, channel), idx);
+                self.voices[idx].start_memory(sample_data, note, velocity, channel);
+                return Some(idx);
+            }
+        }
+
+        // Se já há uma voz tocando esta nota/canal em active_notes, roubá-la
         if let Some(&idx) = self.active_notes.get(&(note, channel)) {
             self.voices[idx].stop();
         }
@@ -366,9 +398,22 @@ impl VoicePool {
     }
 
     pub fn release_note(&mut self, note: u8, channel: u8) {
+        if channel as usize >= 16 {
+            return;
+        }
         if let Some(&idx) = self.active_notes.get(&(note, channel)) {
-            self.voices[idx].stop();
-            self.active_notes.remove(&(note, channel));
+            if self.sustain_pedal[channel as usize] {
+                // Sustain ativo: não para a voz, move para notas sustentadas
+                self.active_notes.remove(&(note, channel));
+                self.sustained_notes
+                    .entry((note, channel))
+                    .or_default()
+                    .push(idx);
+                // A voz continua tocando (release do ADSR será iniciado quando sustain for solto)
+            } else {
+                self.voices[idx].stop();
+                self.active_notes.remove(&(note, channel));
+            }
         }
     }
 
@@ -377,6 +422,122 @@ impl VoicePool {
             voice.stop();
         }
         self.active_notes.clear();
+        self.sustained_notes.clear();
+        self.sustain_pedal = [false; 16];
+    }
+
+    /// Ativa ou desativa o pedal de sustain para um canal MIDI.
+    /// Quando desativado, todas as notas sustentadas nesse canal iniciam o release.
+    pub fn sustain_pedal(&mut self, channel: u8, on: bool) {
+        if channel as usize >= 16 {
+            return;
+        }
+        self.sustain_pedal[channel as usize] = on;
+        if !on {
+            // Libera todas as notas sustentadas neste canal
+            let keys: Vec<(u8, u8)> = self
+                .sustained_notes
+                .iter()
+                .filter(|((_, ch), _)| *ch == channel)
+                .map(|((note, ch), _)| (*note, *ch))
+                .collect();
+            for (note, ch) in keys {
+                if let Some(voice_indices) = self.sustained_notes.remove(&(note, ch)) {
+                    for idx in voice_indices {
+                        self.voices[idx].sustain_release();
+                    }
+                    self.active_notes.remove(&(note, ch));
+                }
+            }
+        }
+    }
+
+    /// Libera todas as notas ativas em um canal MIDI (All Notes Off, CC 123).
+    pub fn all_notes_off(&mut self, channel: u8) {
+        if channel as usize >= 16 {
+            return;
+        }
+        let keys: Vec<(u8, u8)> = self
+            .active_notes
+            .iter()
+            .filter(|((_, ch), _)| *ch == channel)
+            .map(|((note, ch), _)| (*note, *ch))
+            .collect();
+        for (note, ch) in keys {
+            if let Some(&idx) = self.active_notes.get(&(note, ch)) {
+                self.voices[idx].stop();
+                self.active_notes.remove(&(note, ch));
+            }
+        }
+        // Também libera notas sustentadas neste canal
+        let sustained_keys: Vec<(u8, u8)> = self
+            .sustained_notes
+            .iter()
+            .filter(|((_, ch), _)| *ch == channel)
+            .map(|((note, ch), _)| (*note, *ch))
+            .collect();
+        for (note, ch) in sustained_keys {
+            if let Some(voice_indices) = self.sustained_notes.remove(&(note, ch)) {
+                for idx in voice_indices {
+                    self.voices[idx].stop();
+                }
+                self.active_notes.remove(&(note, ch));
+            }
+        }
+    }
+
+    /// Silencia imediatamente todos os sons em um canal MIDI (All Sound Off, CC 120).
+    pub fn all_sound_off(&mut self, channel: u8) {
+        if channel as usize >= 16 {
+            return;
+        }
+        let keys: Vec<(u8, u8)> = self
+            .active_notes
+            .iter()
+            .filter(|((_, ch), _)| *ch == channel)
+            .map(|((note, ch), _)| (*note, *ch))
+            .collect();
+        for (note, ch) in keys {
+            if let Some(&idx) = self.active_notes.get(&(note, ch)) {
+                self.voices[idx].stop();
+                self.active_notes.remove(&(note, ch));
+            }
+        }
+        let sustained_keys: Vec<(u8, u8)> = self
+            .sustained_notes
+            .iter()
+            .filter(|((_, ch), _)| *ch == channel)
+            .map(|((note, ch), _)| (*note, *ch))
+            .collect();
+        for (note, ch) in sustained_keys {
+            if let Some(voice_indices) = self.sustained_notes.remove(&(note, ch)) {
+                for idx in voice_indices {
+                    self.voices[idx].stop();
+                }
+                self.active_notes.remove(&(note, ch));
+            }
+        }
+    }
+
+    /// Reseta todos os controladores em um canal MIDI (CC 121).
+    pub fn reset_all_controllers(&mut self, channel: u8) {
+        if channel as usize >= 16 {
+            return;
+        }
+        // Solta o sustain se estiver ativo
+        if self.sustain_pedal[channel as usize] {
+            self.sustain_pedal(channel, false);
+        }
+        // Outros controladores (pitch bend, aftertouch, etc.) são gerenciados
+        // no SampleEngine, não aqui no VoicePool.
+    }
+
+    /// Retorna true se o pedal de sustain está ativo para o canal.
+    pub fn is_sustain_active(&self, channel: u8) -> bool {
+        if channel as usize >= 16 {
+            return false;
+        }
+        self.sustain_pedal[channel as usize]
     }
 
     pub fn process_all(&mut self, output: &mut [Sample]) {
