@@ -3,7 +3,7 @@
 [package]
 name = "nexus-sample-engine"
 description = "Sample voices, streaming, cache and memory management for NEXUS Sampler"
-edition = "2024"
+edition = "2021"
 
 [dependencies]
 nexus-core = { workspace = true }
