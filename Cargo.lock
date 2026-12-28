@@ -2599,6 +2599,7 @@ dependencies = [
  "nexus-core",
  "nexus-dsp-engine",
  "nexus-format-readers",
+ "serde",
 ]
 
 [[package]]
