@@ -383,6 +383,9 @@ impl Default for PlaybackParameters {
         }
     }
 }
+/// Errors that can occur in the NEXUS core layer.
+#[derive(Debug, Clone, Error)]
+pub enum CoreError {
     #[error("Invalid parameter ID: {0}")]
     InvalidParameterId(u32),
     #[error("Invalid note number: {0} (must be 0-127)")]
