@@ -153,6 +153,61 @@ pub struct InstrumentDefinition {
     pub category: Option<String>,
     pub product_id: Option<String>, // Kontakt product ID / NI UPID when available
     pub zones: Vec<ZoneDefinition>,
+    /// Articulations defined for this instrument.
+    pub articulations: Vec<ArticulationDefinition>,
+    /// Velocity layers for sample layering.
+    pub velocity_layers: Vec<VelocityLayer>,
+    /// Round Robin groups for sample variation.
+    pub round_robin_groups: Vec<RoundRobinGroup>,
+    /// Keyswitches for articulation switching.
+    pub keyswitches: Vec<KeyswitchDefinition>,
+    /// Envelope definitions.
+    pub envelopes: Vec<EnvelopeDefinition>,
+    /// Filter definitions.
+    pub filters: Vec<FilterDefinition>,
+    /// MIDI CC mappings for parameters.
+    pub cc_mappings: Vec<CcMapping>,
+    /// Global playback parameters.
+    pub playback_params: PlaybackParameters,
+}
+
+/// A MIDI CC mapping to a parameter.
+#[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]
+pub struct CcMapping {
+    pub cc_number: CcNumber,
+    pub parameter_name: String,
+    pub min_value: f32,
+    pub max_value: f32,
+}
+
+/// Global playback parameters for an instrument.
+#[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]
+pub struct PlaybackParameters {
+    pub polyphony: u32,
+    pub glide_secs: f32,
+    pub glide_enabled: bool,
+    pub unison_voices: u32,
+    pub unison_detune: f32,
+    pub pan: f32,
+    pub volume: f32,
+    pub transpose: i32,
+    pub tune: f32,
+}
+
+impl Default for PlaybackParameters {
+    fn default() -> Self {
+        Self {
+            polyphony: 16,
+            glide_secs: 0.0,
+            glide_enabled: false,
+            unison_voices: 1,
+            unison_detune: 0.0,
+            pan: 0.0,
+            volume: 1.0,
+            transpose: 0,
+            tune: 0.0,
+        }
+    }
 }
 
 /// A single zone in an instrument (key range, velocity range, sample reference).
@@ -169,11 +224,165 @@ pub struct ZoneDefinition {
     pub sample_length_frames: Option<u64>,
     pub loop_start: Option<u64>,
     pub loop_end: Option<u64>,
+    /// Articulation name assigned to this zone (optional).
+    pub articulation: Option<String>,
+    /// Round Robin group name for sample variation (optional).
+    pub round_robin_group: Option<String>,
+    /// Keyswitch note number that triggers this zone (optional).
+    pub keyswitch_note: Option<NoteNumber>,
 }
 
-/// Errors that can occur in the NEXUS core layer.
-#[derive(Debug, Clone, Error)]
-pub enum CoreError {
+/// Definition of an articulation (e.g., sustain, staccato, legato, pizzicato).
+#[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]
+pub struct ArticulationDefinition {
+    pub name: String,
+    pub articulation_type: ArticulationType,
+    pub keyswitch_note: Option<NoteNumber>,
+    pub cc_number: Option<CcNumber>,
+    pub cc_value: Option<CcValue>,
+}
+
+/// Types of articulations supported by the sampler.
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, Deserialize)]
+pub enum ArticulationType {
+    Sustain,
+    Staccato,
+    Legato,
+    Pizzicato,
+    Tremolo,
+    Marcato,
+    Spiccato,
+    Sforzando,
+    Harmonics,
+    Custom(String),
+}
+
+/// A velocity layer definition for sample layering.
+#[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]
+pub struct VelocityLayer {
+    pub name: Option<String>,
+    pub low_velocity: Velocity,
+    pub high_velocity: Velocity,
+    pub crossfade: bool,
+    pub crossfade_range: Option<Velocity>,
+    pub sample_path: String,
+}
+
+/// A Round Robin group for sample variation.
+#[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]
+pub struct RoundRobinGroup {
+    pub name: String,
+    pub samples: Vec<String>, // Sample file paths in the group
+    pub current_index: usize,
+    pub reset_on_note_off: bool,
+}
+
+/// A keyswitch definition for articulation switching.
+#[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]
+pub struct KeyswitchDefinition {
+    pub note: NoteNumber,
+    pub articulation: String,
+    pub channel: Option<u8>,
+}
+
+/// An ADSR envelope definition.
+#[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]
+pub struct EnvelopeDefinition {
+    pub attack_secs: f32,
+    pub decay_secs: f32,
+    pub sustain_level: f32,
+    pub release_secs: f32,
+}
+
+/// A filter definition for sample processing.
+#[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]
+pub struct FilterDefinition {
+    pub filter_type: FilterType,
+    pub cutoff_hz: f32,
+    pub resonance: f32,
+    pub enabled: bool,
+}
+
+/// Types of filters supported by the sampler.
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, Deserialize)]
+pub enum FilterType {
+    LowPass,
+    HighPass,
+    BandPass,
+    Notch,
+    None,
+}
+
+impl InstrumentDefinition {
+    /// Get the velocity layer for a given velocity value.
+    pub fn get_velocity_layer(&self, velocity: Velocity) -> Option<&VelocityLayer> {
+        self.velocity_layers
+            .iter()
+            .find(|layer| velocity >= layer.low_velocity && velocity <= layer.high_velocity)
+    }
+
+    /// Get an articulation by name.
+    pub fn get_articulation(&self, name: &str) -> Option<&ArticulationDefinition> {
+        self.articulations.iter().find(|a| a.name == name)
+    }
+
+    /// Get the next sample from a Round Robin group.
+    pub fn get_next_round_robin_sample(&mut self, group_name: &str) -> Option<String> {
+        let group = self
+            .round_robin_groups
+            .iter_mut()
+            .find(|g| g.name == group_name)?;
+
+        if group.samples.is_empty() {
+            return None;
+        }
+
+        let sample = group.samples[group.current_index].clone();
+        group.current_index = (group.current_index + 1) % group.samples.len();
+        Some(sample)
+    }
+
+    /// Reset a Round Robin group's index.
+    pub fn reset_round_robin_group(&mut self, group_name: &str) {
+        if let Some(group) = self.round_robin_groups.iter_mut().find(|g| g.name == group_name) {
+            group.current_index = 0;
+        }
+    }
+
+    /// Get an articulation by keyswitch note.
+    pub fn get_articulation_by_keyswitch(&self, note: NoteNumber) -> Option<&ArticulationDefinition> {
+        let keyswitch = self.keyswitches.iter().find(|k| k.note == note)?;
+        self.get_articulation(&keyswitch.articulation)
+    }
+
+    /// Get zones matching a given note and velocity.
+    pub fn get_zones_for_note_velocity(
+        &self,
+        note: NoteNumber,
+        velocity: Velocity,
+    ) -> Vec<&ZoneDefinition> {
+        self.zones
+            .iter()
+            .filter(|z| note >= z.lokey && note <= z.hikey && velocity >= z.lovel && velocity <= z.hivel)
+            .collect()
+    }
+}
+
+impl Default for PlaybackParameters {
+    fn default() -> Self {
+        Self {
+            polyphony: 16,
+            glide_secs: 0.0,
+            glide_enabled: false,
+            unison_voices: 1,
+            unison_detune: 0.0,
+            pan: 0.0,
+            volume: 1.0,
+            transpose: 0,
+            tune: 0.0,
+        }
+    }
+}
     #[error("Invalid parameter ID: {0}")]
     InvalidParameterId(u32),
     #[error("Invalid note number: {0} (must be 0-127)")]
