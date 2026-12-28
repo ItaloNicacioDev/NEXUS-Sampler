@@ -3,7 +3,7 @@
 [package]
 name = "nexus-vst3-plugin"
 description = "VST3/CLAP plugin for NEXUS Sampler"
-edition = "2024"
+edition = "2021"
 
 [lib]
 name = "nexus_vst3_plugin"
