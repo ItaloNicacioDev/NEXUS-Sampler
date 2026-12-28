@@ -1121,12 +1121,15 @@ mod tests {
 
         // Aguardar carregamento assíncrono - processar comandos pendentes
         let (_cmd_tx, cmd_rx) = crossbeam_channel::unbounded::<AudioCommand>();
-        for _ in 0..100 {
+        let mut loaded = false;
+        for _ in 0..5000 {
             se.process_commands(&cmd_rx);
             if se.note_on_memory(path, 60, 100, 0).is_ok() {
+                loaded = true;
                 break;
             }
         }
+        assert!(loaded, "Sample não carregado após 5000 tentativas");
         assert!(se.active_voices() > 0);
 
         let mut buffer = [0.0f32; 512];
