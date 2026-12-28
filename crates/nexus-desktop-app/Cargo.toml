@@ -5,6 +5,10 @@ name = "nexus-desktop-app"
 description = "Desktop application for NEXUS Sampler"
 edition = "2024"
 
+[[bin]]
+name = "NEXUS Sampler"
+path = "src/main.rs"
+
 [dependencies]
 nexus-core = { workspace = true }
 nexus-audio-engine = { workspace = true }
