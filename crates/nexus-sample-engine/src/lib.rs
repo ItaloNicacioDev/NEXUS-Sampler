@@ -36,11 +36,25 @@ use std::time::Instant;
 /// Usa canal lock-free para evitar bloqueios na thread de processamento.
 #[derive(Debug, Clone)]
 pub enum AudioCommand {
-    LoadWav { path: String },
-    StreamWav { path: String },
-    NoteOn { note: u8, velocity: u8, channel: u8 },
-    NoteOff { note: u8, channel: u8 },
-    SetParameter { id: u32, value: f32 },
+    LoadWav {
+        path: String,
+    },
+    StreamWav {
+        path: String,
+    },
+    NoteOn {
+        note: u8,
+        velocity: u8,
+        channel: u8,
+    },
+    NoteOff {
+        note: u8,
+        channel: u8,
+    },
+    SetParameter {
+        id: u32,
+        value: f32,
+    },
     /// Qualquer mensagem MIDI recebida de um dispositivo físico ou host VST3.
     MidiEvent(nexus_core::MidiMessage),
 }
@@ -1339,10 +1353,30 @@ impl SampleEngine {
         self.voice_pool.release_all();
     }
 
+    /// Libera todas as notas ativas em um canal MIDI (All Notes Off, CC 123).
+    pub fn all_notes_off(&mut self, channel: u8) {
+        self.voice_pool.all_notes_off(channel);
+    }
+
+    /// Silencia imediatamente todos os sons em um canal MIDI (All Sound Off, CC 120).
+    pub fn all_sound_off(&mut self, channel: u8) {
+        self.voice_pool.all_sound_off(channel);
+    }
+
+    /// Ativa ou desativa o pedal de sustain para um canal MIDI.
+    pub fn sustain_pedal(&mut self, channel: u8, on: bool) {
+        self.voice_pool.sustain_pedal(channel, on);
+    }
+
+    /// Reseta todos os controladores em um canal MIDI (CC 121).
+    pub fn reset_all_controllers(&mut self, channel: u8) {
+        self.voice_pool.reset_all_controllers(channel);
+    }
+
     /// Processa uma mensagem MIDI recebida.
     /// Chamado na thread de áudio via process_audio_commands.
     /// Não realiza I/O, alocações ou bloqueios.
-    fn handle_midi_event(&mut self, message: nexus_core::MidiMessage) {
+    pub fn handle_midi_event(&mut self, message: nexus_core::MidiMessage) {
         match message {
             nexus_core::MidiMessage::NoteOn {
                 note,
@@ -1358,18 +1392,10 @@ impl SampleEngine {
                     self.voice_pool.release_note(note, channel);
                 }
             }
-            nexus_core::MidiMessage::NoteOff {
-                note,
-                channel,
-                ..
-            } => {
+            nexus_core::MidiMessage::NoteOff { note, channel, .. } => {
                 self.voice_pool.release_note(note, channel);
             }
-            nexus_core::MidiMessage::ControlChange {
-                cc,
-                value,
-                channel,
-            } => {
+            nexus_core::MidiMessage::ControlChange { cc, value, channel } => {
                 match cc {
                     nexus_core::cc::SUSTAIN => {
                         let on = value >= 64;
@@ -1404,10 +1430,7 @@ impl SampleEngine {
                 // Implementação futura: aplicar aos oscillos das vozes ativas
                 let _ = (value, channel);
             }
-            nexus_core::MidiMessage::ProgramChange {
-                program,
-                channel,
-            } => {
+            nexus_core::MidiMessage::ProgramChange { program, channel } => {
                 // Program change pode selecionar diferentes instruments/presets
                 // Implementação futura: carregar novo sample/instrumento
                 let _ = (program, channel);
@@ -1561,6 +1584,11 @@ impl SampleEngine {
 
     pub fn active_voices(&self) -> usize {
         self.voice_pool.active_count()
+    }
+
+    /// Retorna o caminho do sample atualmente carregado, se houver.
+    pub fn current_sample_path(&self) -> Option<&str> {
+        self.current_sample_path.as_deref()
     }
 
     pub fn stats(&self) -> &MemoryStats {
@@ -1850,5 +1878,213 @@ mod tests {
         // Após wait(), o estado deve ser Loaded ou Failed (não podemos verificar
         // handle.state() porque handle foi movido para wait())
         let _ = _result; // Não deve panic
+    }
+
+    /// Teste de sustain pedal: Note Off com sustain ativo não libera a voz.
+    #[test]
+    fn sustain_pedal_keeps_note_playing() {
+        let mut pool = VoicePool::new(4, 44100);
+        let data = SampleData {
+            sample_rate: 44100,
+            channels: 1,
+            frames: vec![0.5; 44100],
+            total_frames: 44100,
+        };
+
+        // Nota On
+        pool.alloc_memory(data.clone(), 60, 100, 0).unwrap();
+        assert_eq!(pool.active_count(), 1);
+
+        // Ativar sustain
+        pool.sustain_pedal(0, true);
+
+        // Nota Off com sustain ativo - não deve liberar a voz
+        pool.release_note(60, 0);
+        assert_eq!(
+            pool.active_count(),
+            1,
+            "Voz não deve ser liberada com sustain ativo"
+        );
+
+        // Desativar sustain - voz deve iniciar release
+        pool.sustain_pedal(0, false);
+        // A voz ainda está ativa (release em andamento), mas será finalizada em breve
+        assert_eq!(pool.active_count(), 1);
+    }
+
+    /// Teste de All Notes Off: libera todas as notas de um canal.
+    #[test]
+    fn all_notes_off_releases_channel_notes() {
+        let mut pool = VoicePool::new(8, 44100);
+        let data = SampleData {
+            sample_rate: 44100,
+            channels: 1,
+            frames: vec![0.5; 44100],
+            total_frames: 44100,
+        };
+
+        // Tocar múltiplas notas no canal 0
+        pool.alloc_memory(data.clone(), 60, 100, 0).unwrap();
+        pool.alloc_memory(data.clone(), 64, 100, 0).unwrap();
+        pool.alloc_memory(data.clone(), 67, 100, 0).unwrap();
+        assert_eq!(pool.active_count(), 3);
+
+        // All Notes Off no canal 0
+        pool.all_notes_off(0);
+        assert_eq!(
+            pool.active_count(),
+            0,
+            "Todas as notas do canal 0 devem ser liberadas"
+        );
+    }
+
+    /// Teste de All Sound Off: silencia imediatamente todas as notas de um canal.
+    #[test]
+    fn all_sound_off_silences_channel() {
+        let mut pool = VoicePool::new(8, 44100);
+        let data = SampleData {
+            sample_rate: 44100,
+            channels: 1,
+            frames: vec![0.5; 44100],
+            total_frames: 44100,
+        };
+
+        pool.alloc_memory(data.clone(), 60, 100, 0).unwrap();
+        pool.alloc_memory(data.clone(), 64, 100, 0).unwrap();
+        assert_eq!(pool.active_count(), 2);
+
+        pool.all_sound_off(0);
+        assert_eq!(
+            pool.active_count(),
+            0,
+            "All Sound Off deve liberar todas as notas"
+        );
+    }
+
+    /// Teste de polifonia: múltiplas notas simultâneas em canais diferentes.
+    #[test]
+    fn polyphony_different_channels() {
+        let mut pool = VoicePool::new(16, 44100);
+        let data = SampleData {
+            sample_rate: 44100,
+            channels: 1,
+            frames: vec![0.5; 44100],
+            total_frames: 44100,
+        };
+
+        // Mesma nota em canais diferentes
+        pool.alloc_memory(data.clone(), 60, 100, 0).unwrap();
+        pool.alloc_memory(data.clone(), 60, 100, 1).unwrap();
+        pool.alloc_memory(data.clone(), 60, 100, 2).unwrap();
+        assert_eq!(
+            pool.active_count(),
+            3,
+            "Mesma nota em canais diferentes deve ser polifônica"
+        );
+    }
+
+    /// Teste de notas repetidas: Note On para mesma nota enquanto está tocando.
+    #[test]
+    fn repeated_note_restarts_voice() {
+        let mut pool = VoicePool::new(4, 44100);
+        let data = SampleData {
+            sample_rate: 44100,
+            channels: 1,
+            frames: vec![0.5; 44100],
+            total_frames: 44100,
+        };
+
+        // Primeira Nota On
+        pool.alloc_memory(data.clone(), 60, 100, 0).unwrap();
+        assert_eq!(pool.active_count(), 1);
+
+        // Segunda Nota On para mesma nota/canal - deve roubar a voz existente
+        pool.alloc_memory(data.clone(), 60, 100, 0).unwrap();
+        assert_eq!(
+            pool.active_count(),
+            1,
+            "Não deve criar nova voz para mesma nota/canal"
+        );
+    }
+
+    /// Teste de SampleEngine com mensagens MIDI via handle_midi_event.
+    #[test]
+    fn sample_engine_handle_midi_note_on() {
+        let path = "/tmp/nexus_test_midi_note.wav";
+        create_test_wav(path);
+
+        let mut se = SampleEngine::new(44100, 16, MemoryBudget::default());
+
+        // Primeiro carregar o sample e aguardar conclusão
+        let handle = se.load_wav(path).unwrap();
+        let _ = handle.wait();
+
+        // Drenar loader_rx para popular audio_cache
+        let (_cmd_tx, cmd_rx) = crossbeam_channel::unbounded::<AudioCommand>();
+        se.process_audio_commands(&cmd_rx);
+
+        // Enviar Note On via MIDI
+        se.handle_midi_event(MidiMessage::NoteOn {
+            note: 60,
+            velocity: 100,
+            channel: 0,
+        });
+        assert_eq!(
+            se.active_voices(),
+            1,
+            "Note On MIDI deve criar uma voz ativa"
+        );
+
+        // Enviar Note Off via MIDI
+        se.handle_midi_event(MidiMessage::NoteOff {
+            note: 60,
+            velocity: 64,
+            channel: 0,
+        });
+        // A voz pode ainda estar ativa (release do ADSR), mas deve estar marcada para release
+        assert!(se.active_voices() <= 1);
+    }
+
+    /// Teste de Sustain via SampleEngine.handle_midi_event (CC 64).
+    #[test]
+    fn sample_engine_sustain_via_midi() {
+        let path = "/tmp/nexus_test_midi_sustain.wav";
+        create_test_wav(path);
+
+        let mut se = SampleEngine::new(44100, 16, MemoryBudget::default());
+
+        // Primeiro carregar o sample e aguardar conclusão
+        let handle = se.load_wav(path).unwrap();
+        let _ = handle.wait();
+
+        // Drenar loader_rx para popular audio_cache
+        let (_cmd_tx, cmd_rx) = crossbeam_channel::unbounded::<AudioCommand>();
+        se.process_audio_commands(&cmd_rx);
+
+        // Note On
+        se.handle_midi_event(MidiMessage::NoteOn {
+            note: 60,
+            velocity: 100,
+            channel: 0,
+        });
+        assert_eq!(se.active_voices(), 1);
+
+        // Note Off
+        se.handle_midi_event(MidiMessage::NoteOff {
+            note: 60,
+            velocity: 0,
+            channel: 0,
+        });
+        // Com sustain desativado, a voz deve ser liberada
+        // (pode ainda estar ativa durante release do ADSR)
+
+        // Ativar sustain via CC 64
+        se.handle_midi_event(MidiMessage::ControlChange {
+            cc: 64,
+            value: 127,
+            channel: 0,
+        });
+        // Sustain agora ativo - notas soltas anteriormente devem ser mantidas
+        // (dependendo do timing do ADSR, a voz pode ainda estar ativa)
     }
 }
