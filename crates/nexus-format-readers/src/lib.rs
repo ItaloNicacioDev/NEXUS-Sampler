@@ -15,9 +15,9 @@ use std::path::Path;
 
 use symphonia::core::codecs::audio::AudioDecoderOptions;
 use symphonia::core::errors::Error as SymphoniaError;
+use symphonia::core::formats::probe::Hint;
 use symphonia::core::formats::FormatOptions;
 use symphonia::core::formats::TrackType;
-use symphonia::core::formats::probe::Hint;
 use symphonia::core::io::MediaSourceStream;
 use symphonia::core::meta::MetadataOptions;
 use symphonia::default::{get_codecs, get_probe};
@@ -81,10 +81,7 @@ impl UniversalReader {
             let frames_per_channel = samples.len() / channels as usize;
             let total_frames = frames_per_channel as u64;
 
-            let sample_bytes: Vec<u8> = samples
-                .iter()
-                .flat_map(|s| s.to_le_bytes())
-                .collect();
+            let sample_bytes: Vec<u8> = samples.iter().flat_map(|s| s.to_le_bytes()).collect();
 
             return Ok(Self {
                 path: path.to_string(),
@@ -149,15 +146,18 @@ impl UniversalReader {
             nexus_core::CoreError::FormatRead("No audio codec params".to_string())
         })?;
 
-        let sample_rate = audio_params.sample_rate.ok_or_else(|| {
-            nexus_core::CoreError::FormatRead("No sample rate found".to_string())
-        })? as u32;
+        let sample_rate = audio_params
+            .sample_rate
+            .ok_or_else(|| nexus_core::CoreError::FormatRead("No sample rate found".to_string()))?
+            as u32;
 
         let channels = audio_params
             .channels
             .as_ref()
             .map(|c| c.count() as u16)
-            .ok_or_else(|| nexus_core::CoreError::FormatRead("No channel count found".to_string()))?;
+            .ok_or_else(|| {
+                nexus_core::CoreError::FormatRead("No channel count found".to_string())
+            })?;
 
         let bit_depth = audio_params.bits_per_sample.map(|b| b as u16);
 
@@ -216,10 +216,7 @@ impl UniversalReader {
 
         let total_frames = (samples.len() / channels as usize) as u64;
 
-        let sample_bytes: Vec<u8> = samples
-            .iter()
-            .flat_map(|s| s.to_le_bytes())
-            .collect();
+        let sample_bytes: Vec<u8> = samples.iter().flat_map(|s| s.to_le_bytes()).collect();
 
         Ok(Self {
             path: path.to_string(),
@@ -245,7 +242,8 @@ impl nexus_core::SampleReader for UniversalReader {
 
     fn read_pcm_frames(&mut self, buffer: &mut [Sample]) -> CoreResult<usize> {
         let bytes_needed = buffer.len() * 4; // f32 = 4 bytes
-        let bytes_available = self.data_cursor.get_ref().len() - self.data_cursor.position() as usize;
+        let bytes_available =
+            self.data_cursor.get_ref().len() - self.data_cursor.position() as usize;
         let bytes_to_read = bytes_needed.min(bytes_available);
 
         if bytes_to_read == 0 {
