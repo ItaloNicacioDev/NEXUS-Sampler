@@ -368,21 +368,6 @@ impl InstrumentDefinition {
     }
 }
 
-impl Default for PlaybackParameters {
-    fn default() -> Self {
-        Self {
-            polyphony: 16,
-            glide_secs: 0.0,
-            glide_enabled: false,
-            unison_voices: 1,
-            unison_detune: 0.0,
-            pan: 0.0,
-            volume: 1.0,
-            transpose: 0,
-            tune: 0.0,
-        }
-    }
-}
 /// Errors that can occur in the NEXUS core layer.
 #[derive(Debug, Clone, Error)]
 pub enum CoreError {
@@ -523,5 +508,247 @@ mod tests {
         assert!((p.get() - 0.5).abs() < 0.0001);
         p.set(0.75);
         assert!((p.get() - 0.75).abs() < 0.0001);
+    }
+
+    #[test]
+    fn velocity_layer_lookup() {
+        let instrument = InstrumentDefinition {
+            name: "Test Instrument".to_string(),
+            author: None,
+            vendor: None,
+            category: None,
+            product_id: None,
+            zones: vec![],
+            articulations: vec![],
+            velocity_layers: vec![
+                VelocityLayer {
+                    name: Some("pp".to_string()),
+                    low_velocity: 1,
+                    high_velocity: 63,
+                    crossfade: false,
+                    crossfade_range: None,
+                    sample_path: "/samples/pp.wav".to_string(),
+                },
+                VelocityLayer {
+                    name: Some("ff".to_string()),
+                    low_velocity: 64,
+                    high_velocity: 127,
+                    crossfade: false,
+                    crossfade_range: None,
+                    sample_path: "/samples/ff.wav".to_string(),
+                },
+            ],
+            round_robin_groups: vec![],
+            keyswitches: vec![],
+            envelopes: vec![],
+            filters: vec![],
+            cc_mappings: vec![],
+            playback_params: PlaybackParameters::default(),
+        };
+
+        assert!(instrument.get_velocity_layer(30).is_some());
+        assert_eq!(
+            instrument.get_velocity_layer(30).unwrap().name.as_deref(),
+            Some("pp")
+        );
+        assert!(instrument.get_velocity_layer(100).is_some());
+        assert_eq!(
+            instrument.get_velocity_layer(100).unwrap().name.as_deref(),
+            Some("ff")
+        );
+        assert!(instrument.get_velocity_layer(128).is_none());
+    }
+
+    #[test]
+    fn articulation_lookup() {
+        let instrument = InstrumentDefinition {
+            name: "Test Instrument".to_string(),
+            author: None,
+            vendor: None,
+            category: None,
+            product_id: None,
+            zones: vec![],
+            articulations: vec![ArticulationDefinition {
+                name: "Staccato".to_string(),
+                articulation_type: ArticulationType::Staccato,
+                keyswitch_note: Some(1),
+                cc_number: None,
+                cc_value: None,
+            }],
+            velocity_layers: vec![],
+            round_robin_groups: vec![],
+            keyswitches: vec![],
+            envelopes: vec![],
+            filters: vec![],
+            cc_mappings: vec![],
+            playback_params: PlaybackParameters::default(),
+        };
+
+        assert!(instrument.get_articulation("Staccato").is_some());
+        assert_eq!(
+            instrument.get_articulation("Staccato").unwrap().articulation_type,
+            ArticulationType::Staccato
+        );
+        assert!(instrument.get_articulation("Legato").is_none());
+    }
+
+    #[test]
+    fn round_robin_cycling() {
+        let mut instrument = InstrumentDefinition {
+            name: "Test Instrument".to_string(),
+            author: None,
+            vendor: None,
+            category: None,
+            product_id: None,
+            zones: vec![],
+            articulations: vec![],
+            velocity_layers: vec![],
+            round_robin_groups: vec![RoundRobinGroup {
+                name: "rr_group".to_string(),
+                samples: vec![
+                    "/samples/rr1.wav".to_string(),
+                    "/samples/rr2.wav".to_string(),
+                    "/samples/rr3.wav".to_string(),
+                ],
+                current_index: 0,
+                reset_on_note_off: true,
+            }],
+            keyswitches: vec![],
+            envelopes: vec![],
+            filters: vec![],
+            cc_mappings: vec![],
+            playback_params: PlaybackParameters::default(),
+        };
+
+        assert_eq!(
+            instrument.get_next_round_robin_sample("rr_group").as_deref(),
+            Some("/samples/rr1.wav")
+        );
+        assert_eq!(
+            instrument.get_next_round_robin_sample("rr_group").as_deref(),
+            Some("/samples/rr2.wav")
+        );
+        assert_eq!(
+            instrument.get_next_round_robin_sample("rr_group").as_deref(),
+            Some("/samples/rr3.wav")
+        );
+        // Wraps around
+        assert_eq!(
+            instrument.get_next_round_robin_sample("rr_group").as_deref(),
+            Some("/samples/rr1.wav")
+        );
+    }
+
+    #[test]
+    fn keyswitch_to_articulation() {
+        let instrument = InstrumentDefinition {
+            name: "Test Instrument".to_string(),
+            author: None,
+            vendor: None,
+            category: None,
+            product_id: None,
+            zones: vec![],
+            articulations: vec![ArticulationDefinition {
+                name: "Pizzicato".to_string(),
+                articulation_type: ArticulationType::Pizzicato,
+                keyswitch_note: Some(0),
+                cc_number: None,
+                cc_value: None,
+            }],
+            velocity_layers: vec![],
+            round_robin_groups: vec![],
+            keyswitches: vec![KeyswitchDefinition {
+                note: 0,
+                articulation: "Pizzicato".to_string(),
+                channel: Some(0),
+            }],
+            envelopes: vec![],
+            filters: vec![],
+            cc_mappings: vec![],
+            playback_params: PlaybackParameters::default(),
+        };
+
+        assert!(instrument.get_articulation_by_keyswitch(0).is_some());
+        assert_eq!(
+            instrument.get_articulation_by_keyswitch(0).unwrap().name,
+            "Pizzicato"
+        );
+        assert!(instrument.get_articulation_by_keyswitch(1).is_none());
+    }
+
+    #[test]
+    fn zones_for_note_velocity() {
+        let instrument = InstrumentDefinition {
+            name: "Test Instrument".to_string(),
+            author: None,
+            vendor: None,
+            category: None,
+            product_id: None,
+            zones: vec![
+                ZoneDefinition {
+                    name: Some("Zone 1".to_string()),
+                    lokey: 60,
+                    hikey: 72,
+                    lovel: 1,
+                    hivel: 63,
+                    pitch_keycenter: 60,
+                    sample_path: "/samples/z1.wav".to_string(),
+                    sample_offset_frames: 0,
+                    sample_length_frames: None,
+                    loop_start: None,
+                    loop_end: None,
+                    articulation: None,
+                    round_robin_group: None,
+                    keyswitch_note: None,
+                },
+                ZoneDefinition {
+                    name: Some("Zone 2".to_string()),
+                    lokey: 60,
+                    hikey: 72,
+                    lovel: 64,
+                    hivel: 127,
+                    pitch_keycenter: 60,
+                    sample_path: "/samples/z2.wav".to_string(),
+                    sample_offset_frames: 0,
+                    sample_length_frames: None,
+                    loop_start: None,
+                    loop_end: None,
+                    articulation: None,
+                    round_robin_group: None,
+                    keyswitch_note: None,
+                },
+            ],
+            articulations: vec![],
+            velocity_layers: vec![],
+            round_robin_groups: vec![],
+            keyswitches: vec![],
+            envelopes: vec![],
+            filters: vec![],
+            cc_mappings: vec![],
+            playback_params: PlaybackParameters::default(),
+        };
+
+        let zones = instrument.get_zones_for_note_velocity(60, 30);
+        assert_eq!(zones.len(), 1);
+        assert_eq!(zones[0].name.as_deref(), Some("Zone 1"));
+
+        let zones = instrument.get_zones_for_note_velocity(60, 100);
+        assert_eq!(zones.len(), 1);
+        assert_eq!(zones[0].name.as_deref(), Some("Zone 2"));
+
+        // Note outside range
+        let zones = instrument.get_zones_for_note_velocity(50, 30);
+        assert_eq!(zones.len(), 0);
+    }
+
+    #[test]
+    fn playback_parameters_default() {
+        let params = PlaybackParameters::default();
+        assert_eq!(params.polyphony, 16);
+        assert_eq!(params.volume, 1.0);
+        assert_eq!(params.pan, 0.0);
+        assert_eq!(params.transpose, 0);
+        assert_eq!(params.tune, 0.0);
+        assert!(!params.glide_enabled);
     }
 }
