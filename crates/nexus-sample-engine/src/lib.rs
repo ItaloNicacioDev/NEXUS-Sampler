@@ -1339,6 +1339,96 @@ impl SampleEngine {
         self.voice_pool.release_all();
     }
 
+    /// Processa uma mensagem MIDI recebida.
+    /// Chamado na thread de áudio via process_audio_commands.
+    /// Não realiza I/O, alocações ou bloqueios.
+    fn handle_midi_event(&mut self, message: nexus_core::MidiMessage) {
+        match message {
+            nexus_core::MidiMessage::NoteOn {
+                note,
+                velocity,
+                channel,
+            } => {
+                if velocity > 0 {
+                    if let Some(path) = self.current_sample_path.clone() {
+                        let _ = self.note_on_memory(&path, note, velocity, channel);
+                    }
+                } else {
+                    // Note On com velocity 0 = Note Off
+                    self.voice_pool.release_note(note, channel);
+                }
+            }
+            nexus_core::MidiMessage::NoteOff {
+                note,
+                channel,
+                ..
+            } => {
+                self.voice_pool.release_note(note, channel);
+            }
+            nexus_core::MidiMessage::ControlChange {
+                cc,
+                value,
+                channel,
+            } => {
+                match cc {
+                    nexus_core::cc::SUSTAIN => {
+                        let on = value >= 64;
+                        self.voice_pool.sustain_pedal(channel, on);
+                    }
+                    nexus_core::cc::ALL_SOUND_OFF => {
+                        self.voice_pool.all_sound_off(channel);
+                    }
+                    nexus_core::cc::ALL_NOTES_OFF => {
+                        self.voice_pool.all_notes_off(channel);
+                    }
+                    nexus_core::cc::RESET_ALL_CONTROLLERS => {
+                        self.voice_pool.reset_all_controllers(channel);
+                    }
+                    _ => {
+                        // Outros controladores são ignorados por enquanto
+                        // (podem ser estendidos para filtro, envelope, etc.)
+                    }
+                }
+            }
+            nexus_core::MidiMessage::AllNotesOff { channel } => {
+                self.voice_pool.all_notes_off(channel);
+            }
+            nexus_core::MidiMessage::AllSoundOff { channel } => {
+                self.voice_pool.all_sound_off(channel);
+            }
+            nexus_core::MidiMessage::ResetAllControllers { channel } => {
+                self.voice_pool.reset_all_controllers(channel);
+            }
+            nexus_core::MidiMessage::PitchBend { value, channel } => {
+                // Pitch bend pode ser usado para afinação em tempo real
+                // Implementação futura: aplicar aos oscillos das vozes ativas
+                let _ = (value, channel);
+            }
+            nexus_core::MidiMessage::ProgramChange {
+                program,
+                channel,
+            } => {
+                // Program change pode selecionar diferentes instruments/presets
+                // Implementação futura: carregar novo sample/instrumento
+                let _ = (program, channel);
+            }
+            nexus_core::MidiMessage::AfterTouch { value, channel } => {
+                // Channel aftertouch pode afetar vibrato, volume, etc.
+                // Implementação futura
+                let _ = (value, channel);
+            }
+            nexus_core::MidiMessage::PolyAfterTouch {
+                note,
+                value,
+                channel,
+            } => {
+                // Poly aftertouch afeta notas individuais
+                // Implementação futura
+                let _ = (note, value, channel);
+            }
+        }
+    }
+
     /// Processa comandos de áudio seguros para realtime.
     /// Chamado na thread de áudio - usa try_recv (não bloqueante).
     /// NÃO realiza I/O de disco, alocações ou bloqueios de Mutex.
@@ -1367,6 +1457,9 @@ impl SampleEngine {
                 AudioCommand::LoadWav { path } => {
                     // Apenas dispara carregamento assíncrono — sem cache.lock, sem I/O no callback
                     let _ = self.loader.load(&path);
+                }
+                AudioCommand::MidiEvent(message) => {
+                    self.handle_midi_event(message);
                 }
                 // StreamWav é ignorado aqui — deve ser processado pela thread de controle
                 // via stream_wav() porque faz I/O de disco.
