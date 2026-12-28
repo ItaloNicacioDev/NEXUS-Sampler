@@ -7,7 +7,7 @@
 #![warn(missing_docs)]
 
 use crossbeam_channel::{Receiver, Sender};
-use nexus_core::{CoreResult, MidiMessage, Sample, ParameterValue};
+use nexus_core::{CoreResult, MidiMessage, Sample, ParameterId, ParameterValue};
 use nexus_format_readers::UniversalReader;
 use nexus_core::SampleReader;
 use std::collections::HashMap;
@@ -269,6 +269,7 @@ impl Voice {
 
     pub fn stop(&mut self) {
         self.adsr.note_off();
+        self.state = VoiceState::Idle;
     }
 
     pub fn is_idle(&self) -> bool {
@@ -466,7 +467,7 @@ impl VoicePool {
             if voice.state == VoiceState::Finished {
                 // Limpar active_notes para esta voz
                 let key_to_remove: Option<(u8, u8)> = self.active_notes.iter()
-                    .find(|(_, &v)| v == i)
+                    .find(|(_, v)| *v == &i)
                     .map(|(k, _)| *k);
                 if let Some(k) = key_to_remove {
                     self.active_notes.remove(&k);
@@ -694,8 +695,8 @@ impl SampleEngine {
                     let _ = self.stream_wav(&path);
                 }
                 AudioCommand::NoteOn { note, velocity, channel } => {
-                    if let Some(ref path) = self.current_sample_path {
-                        let _ = self.note_on_memory(path, note, velocity, channel);
+                    if let Some(path) = self.current_sample_path.clone() {
+                        let _ = self.note_on_memory(&path, note, velocity, channel);
                     }
                 }
                 AudioCommand::NoteOff { note, channel } => {
@@ -749,7 +750,7 @@ impl SampleEngine {
         for (i, voice) in self.voice_pool.voices.iter().enumerate() {
             if voice.state == VoiceState::Finished {
                 if let Some(k) = self.voice_pool.active_notes.iter()
-                    .find(|(_, &v)| v == i)
+                    .find(|(_, v)| *v == &i)
                     .map(|(k, _)| *k) {
                     keys_to_remove.push(k);
                 }
