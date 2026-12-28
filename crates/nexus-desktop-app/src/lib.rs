@@ -63,7 +63,7 @@ impl DesktopApp {
 
         // Pré-aloca buffer mono para evitar alocação na thread de áudio.
         // O buffer é movido para o closure e vive enquanto o stream estiver ativo.
-        let mono_buffer = vec![0.0f32; buffer_size as usize];
+        let mut mono_buffer = vec![0.0f32; buffer_size as usize];
 
         // Create command channel for lock-free UI -> audio communication
         let (command_tx, command_rx) = crossbeam_channel::unbounded::<AudioCommand>();
@@ -80,14 +80,8 @@ impl DesktopApp {
         let stream = device.build_output_stream(
             &config.into(),
             move |data: &mut [f32], _: &cpal::OutputCallbackInfo| {
-                // Pré-aloca buffer mono dentro do closure (alocado uma vez)
-                static mut MONO_BUFFER: Option<Vec<Sample>> = None;
-                let mono_slice = unsafe {
-                    if MONO_BUFFER.is_none() {
-                        MONO_BUFFER = Some(vec![0.0f32; buffer_size as usize]);
-                    }
-                    MONO_BUFFER.as_mut().unwrap()
-                };
+                // Buffer mono pré-alocado capturado pelo closure (move)
+                let mono_slice = &mut mono_buffer;
                 let frames = data.len() / channels_for_closure;
                 let mono_len = frames.min(mono_slice.len());
 
