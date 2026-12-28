@@ -7,9 +7,7 @@
 
 #![warn(missing_docs)]
 
-use nexus_core::{
-    CoreResult, MidiMessage, NoteEvent, ParameterId, ParameterValue, Sample,
-};
+use nexus_core::{CoreResult, MidiMessage, NoteEvent, ParameterId, ParameterValue, Sample};
 use std::sync::atomic::{AtomicBool, Ordering};
 
 /// Configuração do motor de áudio.
