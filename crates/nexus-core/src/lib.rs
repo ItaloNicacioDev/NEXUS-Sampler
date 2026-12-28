@@ -6,7 +6,7 @@
 
 #![warn(missing_docs)]
 
-use atomic_float::AtomicF32;
+pub use atomic_float::AtomicF32;
 use serde::{Deserialize, Serialize};
 use thiserror::Error;
 
