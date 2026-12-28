@@ -243,7 +243,7 @@ pub struct ArticulationDefinition {
 }
 
 /// Types of articulations supported by the sampler.
-#[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, Deserialize)]
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
 pub enum ArticulationType {
     Sustain,
     Staccato,
