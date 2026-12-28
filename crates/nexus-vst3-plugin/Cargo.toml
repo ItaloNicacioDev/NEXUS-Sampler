@@ -11,4 +11,8 @@ crate-type = ["cdylib"]
 
 [dependencies]
 nexus-core = { workspace = true }
-nih-plug-core = { workspace = true }
+nexus-audio-engine = { workspace = true }
+nexus-sample-engine = { workspace = true }
+nih-plug = { workspace = true }
+nih-plug-egui = { workspace = true }
+egui = { workspace = true }
