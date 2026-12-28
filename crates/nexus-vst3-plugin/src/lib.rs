@@ -161,24 +161,29 @@ impl PluginInstance {
     pub fn process(&mut self, buffer: &mut [f32], num_channels: u32) {
         // Preenche buffer mono pré-alocado com silêncio
         let num_samples = buffer.len() / num_channels as usize;
-        let mono_slice = &mut self.mono_buffer[..num_samples.min(self.mono_buffer.len())];
-        for s in mono_slice.iter_mut() {
-            *s = 0.0;
-        }
+        let mono_len = num_samples.min(self.mono_buffer.len());
 
-        // Processa vozes através do SampleEngine
-        self.sample_engine.process(mono_slice);
-
-        // Aplica volume global (AtomicF32 - lock-free)
-        let vol = self.state.load(Ordering::Relaxed);
-
-        // Mixa mono para saída intercalada
-        for (frame_idx, sample_val) in mono_slice.iter().enumerate() {
-            let mixed = *sample_val * vol;
-            for ch in 0..num_channels as usize {
-                buffer[frame_idx * num_channels as usize + ch] = mixed;
+        // Escopo limitado para empréstimo mutável de mono_buffer
+        {
+            let mono_slice = &mut self.mono_buffer[..mono_len];
+            for s in mono_slice.iter_mut() {
+                *s = 0.0;
             }
-        }
+
+            // Processa vozes através do SampleEngine
+            self.sample_engine.process(mono_slice);
+
+            // Aplica volume global (AtomicF32 - lock-free)
+            let vol = self.state.load(Ordering::Relaxed);
+
+            // Mixa mono para saída intercalada
+            for (frame_idx, sample_val) in mono_slice.iter().enumerate() {
+                let mixed = *sample_val * vol;
+                for ch in 0..num_channels as usize {
+                    buffer[frame_idx * num_channels as usize + ch] = mixed;
+                }
+            }
+        } // mono_slice é liberado aqui
     }
 
     /// Define um parâmetro (chamado pela thread de controle/UI).
@@ -279,20 +284,22 @@ impl PluginFactory {
 
 /// Entry point do VST3 - retorna a fábrica de plugins.
 /// O host VST3 chama esta função para carregar o plugin.
-#[unsafe(no_mangle)]
+#[no_mangle]
 pub unsafe extern "C" fn GetPluginFactory() -> *mut c_void {
-    let factory = Box::new(PluginFactory::new());
-    Box::into_raw(factory) as *mut c_void
+    unsafe {
+        let factory = Box::new(PluginFactory::new());
+        Box::into_raw(factory) as *mut c_void
+    }
 }
 
 /// Versão do plugin VST3
-#[unsafe(no_mangle)]
+#[no_mangle]
 pub unsafe extern "C" fn GetPluginFactoryVersion() -> u32 {
     1
 }
 
 /// Identificador do plugin (para o host identificar o tipo de plugin)
-#[unsafe(no_mangle)]
+#[no_mangle]
 pub unsafe extern "C" fn GetPluginFactoryIdentifier() -> *const u8 {
     b"com.nexus-sampler.vst3\0".as_ptr()
 }
@@ -309,7 +316,7 @@ static mut PLUGIN_INSTANCE: Option<*mut PluginInstance> = None;
 /// buffer: ponteiro para array de canais (cada canal é um slice de f32)
 /// num_channels: número de canais
 /// num_samples: número de samples por canal
-#[unsafe(no_mangle)]
+#[no_mangle]
 pub unsafe extern "C" fn nexus_process(
     plugin_instance: *mut c_void,
     buffer: *mut *mut f32,
@@ -320,15 +327,21 @@ pub unsafe extern "C" fn nexus_process(
         return;
     }
 
-    let instance = &mut *(plugin_instance as *mut PluginInstance);
+    unsafe {
+        let instance = &mut *(plugin_instance as *mut PluginInstance);
 
-    // Processa através do SampleEngine (reprodução real de samples)
-    instance.process(buffer, num_channels);
+        // VST3 passa buffer como array de ponteiros para canais.
+        // Usamos apenas o primeiro canal (mono) para o SampleEngine.
+        if num_channels > 0 {
+            let channel0 = std::slice::from_raw_parts_mut(*buffer, num_samples as usize);
+            instance.process(channel0, num_channels);
+        }
+    }
 }
 
 /// Define um parâmetro do plugin (chamado pelo host via IEditController).
 /// Lock-free via AtomicF32.
-#[unsafe(no_mangle)]
+#[no_mangle]
 pub unsafe extern "C" fn nexus_set_parameter(
     plugin_instance: *mut c_void,
     param_id: u32,
@@ -337,12 +350,14 @@ pub unsafe extern "C" fn nexus_set_parameter(
     if plugin_instance.is_null() {
         return;
     }
-    let instance = &*(plugin_instance as *const PluginInstance);
-    instance.set_parameter(param_id, value as f32);
+    unsafe {
+        let instance = &mut *(plugin_instance as *mut PluginInstance);
+        instance.set_parameter(param_id, value as f32);
+    }
 }
 
 /// Obtém um parâmetro do plugin
-#[unsafe(no_mangle)]
+#[no_mangle]
 pub unsafe extern "C" fn nexus_get_parameter(
     plugin_instance: *mut c_void,
     param_id: u32,
@@ -350,19 +365,23 @@ pub unsafe extern "C" fn nexus_get_parameter(
     if plugin_instance.is_null() {
         return 0.0;
     }
-    let instance = &*(plugin_instance as *const PluginInstance);
-    instance.get_parameter(param_id) as f64
+    unsafe {
+        let instance = &*(plugin_instance as *const PluginInstance);
+        instance.get_parameter(param_id) as f64
+    }
 }
 
 /// Cria uma nova instância do plugin
-#[unsafe(no_mangle)]
+#[no_mangle]
 pub unsafe extern "C" fn nexus_create_instance() -> *mut c_void {
-    let instance = Box::new(PluginInstance::new(48000, 128));
-    Box::into_raw(instance) as *mut c_void
+    unsafe {
+        let instance = Box::new(PluginInstance::new(48000, 128));
+        Box::into_raw(instance) as *mut c_void
+    }
 }
 
 /// Destroi uma instância do plugin
-#[unsafe(no_mangle)]
+#[no_mangle]
 pub unsafe extern "C" fn nexus_destroy_instance(plugin_instance: *mut c_void) {
     if !plugin_instance.is_null() {
         unsafe {
@@ -372,37 +391,43 @@ pub unsafe extern "C" fn nexus_destroy_instance(plugin_instance: *mut c_void) {
 }
 
 /// Define a taxa de amostragem
-#[unsafe(no_mangle)]
+#[no_mangle]
 pub unsafe extern "C" fn nexus_set_sample_rate(plugin_instance: *mut c_void, rate: f64) {
     if plugin_instance.is_null() {
         return;
     }
-    let instance = &mut *(plugin_instance as *mut PluginInstance);
-    instance.set_sample_rate(rate);
+    unsafe {
+        let instance = &mut *(plugin_instance as *mut PluginInstance);
+        instance.set_sample_rate(rate);
+    }
 }
 
 /// Define o tamanho do buffer
-#[unsafe(no_mangle)]
+#[no_mangle]
 pub unsafe extern "C" fn nexus_set_block_size(plugin_instance: *mut c_void, size: u32) {
     if plugin_instance.is_null() {
         return;
     }
-    let instance = &mut *(plugin_instance as *mut PluginInstance);
-    instance.set_block_size(size);
+    unsafe {
+        let instance = &mut *(plugin_instance as *mut PluginInstance);
+        instance.set_block_size(size);
+    }
 }
 
 /// Ativa/desativa o plugin
-#[unsafe(no_mangle)]
+#[no_mangle]
 pub unsafe extern "C" fn nexus_set_active(plugin_instance: *mut c_void, active: i32) {
     if plugin_instance.is_null() {
         return;
     }
-    let instance = &mut *(plugin_instance as *mut PluginInstance);
-    instance.set_active(active != 0);
+    unsafe {
+        let instance = &mut *(plugin_instance as *mut PluginInstance);
+        instance.set_active(active != 0);
+    }
 }
 
 /// Carrega um instrumento via VST3
-#[unsafe(no_mangle)]
+#[no_mangle]
 pub unsafe extern "C" fn nexus_load_instrument(
     plugin_instance: *mut c_void,
     path: *const u8,
@@ -411,20 +436,22 @@ pub unsafe extern "C" fn nexus_load_instrument(
     if plugin_instance.is_null() || path.is_null() {
         return -1;
     }
-    let instance = &mut *(plugin_instance as *mut PluginInstance);
-    let path_slice = unsafe { std::slice::from_raw_parts(path, path_len as usize) };
-    let path_str = match std::str::from_utf8(path_slice) {
-        Ok(s) => s,
-        Err(_) => return -1,
-    };
-    match instance.load_instrument(path_str) {
-        Ok(_) => 0,
-        Err(_) => -1,
+    unsafe {
+        let instance = &mut *(plugin_instance as *mut PluginInstance);
+        let path_slice = std::slice::from_raw_parts(path, path_len as usize);
+        let path_str = match std::str::from_utf8(path_slice) {
+            Ok(s) => s,
+            Err(_) => return -1,
+        };
+        match instance.load_instrument(path_str) {
+            Ok(_) => 0,
+            Err(_) => -1,
+        }
     }
 }
 
 /// Envia note on via VST3
-#[unsafe(no_mangle)]
+#[no_mangle]
 pub unsafe extern "C" fn nexus_note_on(
     plugin_instance: *mut c_void,
     note: u8,
@@ -434,12 +461,14 @@ pub unsafe extern "C" fn nexus_note_on(
     if plugin_instance.is_null() {
         return;
     }
-    let instance = &mut *(plugin_instance as *mut PluginInstance);
-    instance.note_on(note, velocity, channel);
+    unsafe {
+        let instance = &mut *(plugin_instance as *mut PluginInstance);
+        instance.note_on(note, velocity, channel);
+    }
 }
 
 /// Envia note off via VST3
-#[unsafe(no_mangle)]
+#[no_mangle]
 pub unsafe extern "C" fn nexus_note_off(
     plugin_instance: *mut c_void,
     note: u8,
@@ -448,12 +477,14 @@ pub unsafe extern "C" fn nexus_note_off(
     if plugin_instance.is_null() {
         return;
     }
-    let instance = &mut *(plugin_instance as *mut PluginInstance);
-    instance.note_off(note, channel);
+    unsafe {
+        let instance = &mut *(plugin_instance as *mut PluginInstance);
+        instance.note_off(note, channel);
+    }
 }
 
 /// Serializa o estado do plugin (para salvar projeto DAW)
-#[unsafe(no_mangle)]
+#[no_mangle]
 pub unsafe extern "C" fn nexus_serialize_state(
     plugin_instance: *mut c_void,
     out_buffer: *mut u8,
@@ -462,18 +493,18 @@ pub unsafe extern "C" fn nexus_serialize_state(
     if plugin_instance.is_null() || out_buffer.is_null() || out_len.is_null() {
         return -1;
     }
-    let instance = &*(plugin_instance as *const PluginInstance);
-    let state = instance.serialize_state();
-    let json = match serde_json::to_string(&state) {
-        Ok(s) => s,
-        Err(_) => return -1,
-    };
-    let bytes = json.as_bytes();
-    let len = bytes.len();
-    if len > *out_len as usize {
-        return -2; // Buffer muito pequeno
-    }
     unsafe {
+        let instance = &*(plugin_instance as *const PluginInstance);
+        let state = instance.serialize_state();
+        let json = match serde_json::to_string(&state) {
+            Ok(s) => s,
+            Err(_) => return -1,
+        };
+        let bytes = json.as_bytes();
+        let len = bytes.len();
+        if len > *out_len as usize {
+            return -2; // Buffer muito pequeno
+        }
         std::ptr::copy_nonoverlapping(bytes.as_ptr(), out_buffer, len);
         *out_len = len as u32;
     }
@@ -481,7 +512,7 @@ pub unsafe extern "C" fn nexus_serialize_state(
 }
 
 /// Restaura o estado do plugin (para carregar projeto DAW)
-#[unsafe(no_mangle)]
+#[no_mangle]
 pub unsafe extern "C" fn nexus_restore_state(
     plugin_instance: *mut c_void,
     in_buffer: *const u8,
@@ -490,19 +521,21 @@ pub unsafe extern "C" fn nexus_restore_state(
     if plugin_instance.is_null() || in_buffer.is_null() {
         return -1;
     }
-    let instance = &mut *(plugin_instance as *mut PluginInstance);
-    let bytes = unsafe { std::slice::from_raw_parts(in_buffer, in_len as usize) };
-    let json = match std::str::from_utf8(bytes) {
-        Ok(s) => s,
-        Err(_) => return -1,
-    };
-    let state: PluginState = match serde_json::from_str(json) {
-        Ok(s) => s,
-        Err(_) => return -1,
-    };
-    match instance.restore_state(&state) {
-        Ok(_) => 0,
-        Err(_) => -1,
+    unsafe {
+        let instance = &mut *(plugin_instance as *mut PluginInstance);
+        let bytes = std::slice::from_raw_parts(in_buffer, in_len as usize);
+        let json = match std::str::from_utf8(bytes) {
+            Ok(s) => s,
+            Err(_) => return -1,
+        };
+        let state: PluginState = match serde_json::from_str(json) {
+            Ok(s) => s,
+            Err(_) => return -1,
+        };
+        match instance.restore_state(&state) {
+            Ok(_) => 0,
+            Err(_) => -1,
+        }
     }
 }
 
@@ -523,7 +556,7 @@ mod tests {
 
     #[test]
     fn plugin_instance_creates() {
-        let instance = PluginInstance::new(44100, 512);
+        let mut instance = PluginInstance::new(44100, 512);
         let mut buffer = [0.5f32; 1024];
         instance.process(&mut buffer, 2);
         // Com volume 1.0 e sem instrumento, buffer deve ser silêncio (0.0)
@@ -533,14 +566,14 @@ mod tests {
 
     #[test]
     fn plugin_set_get_parameter() {
-        let instance = PluginInstance::new(44100, 512);
+        let mut instance = PluginInstance::new(44100, 512);
         instance.set_parameter(0, 0.5);
         assert!((instance.get_parameter(0) - 0.5).abs() < f32::EPSILON);
     }
 
     #[test]
     fn plugin_process_applies_volume() {
-        let instance = PluginInstance::new(44100, 512);
+        let mut instance = PluginInstance::new(44100, 1024);
         instance.set_parameter(0, 0.0); // volume = 0
         let mut buffer = [1.0f32; 1024];
         // Sem instrumento carregado, buffer permanece 0 (não há áudio para amplificar)
