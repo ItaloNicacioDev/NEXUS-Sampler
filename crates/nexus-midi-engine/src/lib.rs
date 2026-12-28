@@ -332,107 +332,107 @@ mod tests {
     #[test]
     fn parse_note_on() {
         let (tx, _rx) = unbounded();
-        let engine = MidiEngine::new(tx.clone());
+        let _engine = MidiEngine::new(tx.clone());
         // Note On, channel 0 (MIDI channel 1), note 60, velocity 100
         let bytes = [0x90, 60, 100];
-        engine.parse_midi_bytes(&bytes, &tx);
+        MidiEngine::parse_midi_bytes(&bytes, &tx);
     }
 
     #[test]
     fn parse_note_off() {
         let (tx, _rx) = unbounded();
-        let engine = MidiEngine::new(tx.clone());
+        let _engine = MidiEngine::new(tx.clone());
         let bytes = [0x80, 60, 64];
-        engine.parse_midi_bytes(&bytes, &tx);
+        MidiEngine::parse_midi_bytes(&bytes, &tx);
     }
 
     #[test]
     fn parse_control_change_sustain() {
         let (tx, _rx) = unbounded();
-        let engine = MidiEngine::new(tx.clone());
+        let _engine = MidiEngine::new(tx.clone());
         // CC 64 (Sustain), value 127 (on), channel 0
         let bytes = [0xB0, 64, 127];
-        engine.parse_midi_bytes(&bytes, &tx);
+        MidiEngine::parse_midi_bytes(&bytes, &tx);
     }
 
     #[test]
     fn parse_all_sound_off() {
         let (tx, _rx) = unbounded();
-        let engine = MidiEngine::new(tx.clone());
+        let _engine = MidiEngine::new(tx.clone());
         // CC 120 (All Sound Off), channel 3
         let bytes = [0xB3, 120, 0];
-        engine.parse_midi_bytes(&bytes, &tx);
+        MidiEngine::parse_midi_bytes(&bytes, &tx);
     }
 
     #[test]
     fn parse_all_notes_off() {
         let (tx, _rx) = unbounded();
-        let engine = MidiEngine::new(tx.clone());
+        let _engine = MidiEngine::new(tx.clone());
         // CC 123 (All Notes Off), channel 15
         let bytes = [0xBF, 123, 0];
-        engine.parse_midi_bytes(&bytes, &tx);
+        MidiEngine::parse_midi_bytes(&bytes, &tx);
     }
 
     #[test]
     fn parse_reset_all_controllers() {
         let (tx, _rx) = unbounded();
-        let engine = MidiEngine::new(tx.clone());
+        let _engine = MidiEngine::new(tx.clone());
         // CC 121 (Reset All Controllers), channel 7
         let bytes = [0xB7, 121, 0];
-        engine.parse_midi_bytes(&bytes, &tx);
+        MidiEngine::parse_midi_bytes(&bytes, &tx);
     }
 
     #[test]
     fn parse_pitch_bend() {
         let (tx, _rx) = unbounded();
-        let engine = MidiEngine::new(tx.clone());
+        let _engine = MidiEngine::new(tx.clone());
         // Pitch bend center (8192), channel 0: data1=0, data2=64
         let bytes = [0xE0, 0, 64];
-        engine.parse_midi_bytes(&bytes, &tx);
+        MidiEngine::parse_midi_bytes(&bytes, &tx);
     }
 
     #[test]
     fn parse_program_change() {
         let (tx, _rx) = unbounded();
-        let engine = MidiEngine::new(tx.clone());
+        let _engine = MidiEngine::new(tx.clone());
         // Program change to program 1, channel 2
         let bytes = [0xC2, 1];
-        engine.parse_midi_bytes(&bytes, &tx);
+        MidiEngine::parse_midi_bytes(&bytes, &tx);
     }
 
     #[test]
     fn parse_channel_aftertouch() {
         let (tx, _rx) = unbounded();
-        let engine = MidiEngine::new(tx.clone());
+        let _engine = MidiEngine::new(tx.clone());
         // Channel aftertouch value 64, channel 5
         let bytes = [0xD5, 64];
-        engine.parse_midi_bytes(&bytes, &tx);
+        MidiEngine::parse_midi_bytes(&bytes, &tx);
     }
 
     #[test]
     fn parse_poly_aftertouch() {
         let (tx, _rx) = unbounded();
-        let engine = MidiEngine::new(tx.clone());
+        let _engine = MidiEngine::new(tx.clone());
         // Poly aftertouch note 60, value 100, channel 1
         let bytes = [0xA1, 60, 100];
-        engine.parse_midi_bytes(&bytes, &tx);
+        MidiEngine::parse_midi_bytes(&bytes, &tx);
     }
 
     #[test]
     fn system_messages_are_ignored() {
         let (tx, _rx) = unbounded();
-        let engine = MidiEngine::new(tx.clone());
+        let _engine = MidiEngine::new(tx.clone());
         // System Exclusive start (0xF0)
         let bytes = [0xF0, 0x7D, 0x7F, 0x06, 0x01, 0xF7];
-        engine.parse_midi_bytes(&bytes, &tx);
+        MidiEngine::parse_midi_bytes(&bytes, &tx);
     }
 
     #[test]
     fn note_on_velocity_zero_is_note_off() {
         let (tx, _rx) = unbounded();
-        let engine = MidiEngine::new(tx.clone());
+        let _engine = MidiEngine::new(tx.clone());
         // Note On with velocity 0 = Note Off
         let bytes = [0x90, 60, 0];
-        engine.parse_midi_bytes(&bytes, &tx);
+        MidiEngine::parse_midi_bytes(&bytes, &tx);
     }
 }
