@@ -514,7 +514,8 @@ impl CircularBuffer {
                 break; // Buffer cheio
             }
             unsafe {
-                (*self.buffer.get())[write_pos] = sample;
+                let buf = &mut *self.buffer.get();
+                buf[write_pos] = sample;
             }
             self.write_pos.store(next_write, Ordering::Release);
             written += 1;
@@ -536,9 +537,7 @@ impl CircularBuffer {
                     break; // Buffer vazio, mas ainda não acabou
                 }
             }
-            unsafe {
-                data[i] = (*self.buffer.get())[read_pos];
-            }
+            data[i] = unsafe { (&*self.buffer.get())[read_pos] };
             self.read_pos.store((read_pos + 1) % self.capacity, Ordering::Release);
             read += 1;
         }
@@ -583,10 +582,10 @@ unsafe impl Sync for CircularBuffer {}
 /// Leitor de streaming para samples longos.
 /// O UniversalReader é acessado apenas pela thread de streaming.
 /// O CircularBuffer é compartilhado entre thread de streaming (escrita) e
-/// thread de áudio (leitura) via operações atômicas.
+/// thread de áudio (leitura) via operações atômicas, através de Arc.
 pub struct StreamingReader {
     reader: UniversalReader,
-    buffer: CircularBuffer,
+    buffer: Arc<CircularBuffer>,
     eof: AtomicBool,
 }
 
@@ -595,10 +594,11 @@ impl StreamingReader {
         let reader = UniversalReader::open(path)?;
 
         let buf_cap = buffer_size.max(4096);
+        let buffer = Arc::new(CircularBuffer::new(buf_cap));
 
         Ok(Self {
             reader,
-            buffer: CircularBuffer::new(buf_cap),
+            buffer,
             eof: AtomicBool::new(false),
         })
     }
@@ -632,7 +632,7 @@ impl StreamingReader {
         self.buffer.available()
     }
 
-    pub fn buffer(&self) -> &CircularBuffer {
+    pub fn buffer(&self) -> &Arc<CircularBuffer> {
         &self.buffer
     }
 }
@@ -958,9 +958,9 @@ impl SampleEngine {
         let id = self.next_stream_id;
         self.next_stream_id += 1;
 
-        // Extrair o CircularBuffer para acesso lock-free da thread de áudio
-        let available = reader.buffer().available().max(4096);
-        let circular_buffer = Arc::new(CircularBuffer::new(available));
+        // Compartilhar o mesmo Arc<CircularBuffer> entre StreamingReader (escrita)
+        // e a thread de áudio (leitura lock-free)
+        let circular_buffer = Arc::clone(&reader.buffer);
 
         // Manter o StreamingReader interno para preenchimento da thread de streaming
         let streaming_reader = Arc::new(Mutex::new(reader));
@@ -992,7 +992,7 @@ impl SampleEngine {
             Some(d) => d,
             None => {
                 // Fallback: verificar cache principal (thread de controle)
-                let cache = self.cache.lock().unwrap();
+                let mut cache = self.cache.lock().unwrap();
                 let d = cache.get(&path_buf);
                 match d {
                     Some(data) => {
@@ -1045,8 +1045,8 @@ impl SampleEngine {
     /// Processa comandos de áudio seguros para realtime.
     /// Chamado na thread de áudio - usa try_recv (não bloqueante).
     /// NÃO realiza I/O de disco, alocações ou bloqueios de Mutex.
-    /// Comandos de carregamento (LoadWav, StreamWav) devem ser tratados
-    /// pela thread de controle via métodos diretos (load_wav, stream_wav).
+    /// LoadWav apenas dispara o carregamento assíncrono (não verifica cache, não bloqueia).
+    /// StreamWav deve ser tratado pela thread de controle via stream_wav() (faz I/O de disco).
     pub fn process_audio_commands(&mut self, command_receiver: &Receiver<AudioCommand>) {
         while let Ok(cmd) = command_receiver.try_recv() {
             match cmd {
@@ -1063,8 +1063,12 @@ impl SampleEngine {
                         self.volume.set(value);
                     }
                 }
-                // LoadWav e StreamWav são ignorados aqui — devem ser processados
-                // pela thread de controle antes de enviar NoteOn.
+                AudioCommand::LoadWav { path } => {
+                    // Apenas dispara carregamento assíncrono — sem cache.lock, sem I/O no callback
+                    let _ = self.loader.load(&path);
+                }
+                // StreamWav é ignorado aqui — deve ser processado pela thread de controle
+                // via stream_wav() porque faz I/O de disco.
                 _ => {}
             }
         }
@@ -1132,8 +1136,9 @@ impl SampleEngine {
         let mut i: usize = 0;
         while i < self.voice_pool.voices.len() {
             if self.voice_pool.voices[i].state == VoiceState::Finished {
+                let target = i;
                 if let Some(k) = self.voice_pool.active_notes.iter()
-                    .find(|(_, v)| *v == i)
+                    .find(|(_, v)| **v == target)
                     .map(|(k, _)| *k)
                 {
                     self.voice_pool.active_notes.remove(&k);
