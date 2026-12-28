@@ -3,7 +3,7 @@
 [package]
 name = "nexus-desktop-app"
 description = "Desktop application for NEXUS Sampler"
-edition = "2024"
+edition = "2021"
 
 [[bin]]
 name = "nexus_sampler"
