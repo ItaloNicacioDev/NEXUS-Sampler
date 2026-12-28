@@ -4,8 +4,8 @@
 
 #![warn(missing_docs)]
 
-use nexus_core::Sample;
 use nexus_audio_engine::AudioEngine;
+use nexus_core::Sample;
 
 /// Routing placeholder.
 pub struct RoutingEngine {
