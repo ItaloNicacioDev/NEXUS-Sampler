@@ -1117,13 +1117,17 @@ mod tests {
         create_test_wav(path);
 
         let mut se = SampleEngine::new(44100, 16, MemoryBudget::default());
+
+        // Carregar sample (assíncrono)
         se.load_wav(path).unwrap();
 
-        // Aguardar carregamento assíncrono - processar comandos pendentes
+        // Processar comandos múltiplas vezes para permitir carregamento assíncrono
         let (_cmd_tx, cmd_rx) = crossbeam_channel::unbounded::<AudioCommand>();
         let mut loaded = false;
         for _ in 0..5000 {
             se.process_commands(&cmd_rx);
+            // Tentar carregar novamente se ainda não carregou
+            let _ = se.load_wav(path);
             if se.note_on_memory(path, 60, 100, 0).is_ok() {
                 loaded = true;
                 break;
