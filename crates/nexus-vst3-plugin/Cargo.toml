@@ -1,4 +1,4 @@
-# nexus-vst3-plugin - Plugin VST3/CLAP (NIH-plug) + interface egui
+# nexus-vst3-plugin - Plugin VST3/CLAP (exportação VST3 manual via C exports)
 
 [package]
 name = "nexus-vst3-plugin"
@@ -13,6 +13,3 @@ crate-type = ["cdylib"]
 nexus-core = { workspace = true }
 nexus-audio-engine = { workspace = true }
 nexus-sample-engine = { workspace = true }
-nih-plug = { workspace = true }
-nih-plug-egui = { workspace = true }
-egui = { workspace = true }
