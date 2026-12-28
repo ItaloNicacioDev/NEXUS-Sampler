@@ -655,18 +655,14 @@ impl SampleLoader {
 
         let cache_clone = cache.clone();
         let thread = thread::spawn(move || {
-            eprintln!("DIAG loader thread started");
             while let Ok(req) = rx.recv() {
-                eprintln!("DIAG loader received request for {}", req.path);
                 let result = load_wav_file(&req.path);
-                eprintln!("DIAG loader load_wav_file result: {:?}", result.is_ok());
 
                 // Atualizar cache se carregou com sucesso
                 if let Ok(ref data) = result {
                     let mut cache = cache_clone.lock().unwrap();
                     let path_buf = PathBuf::from(&req.path);
                     cache.insert(path_buf, data.clone());
-                    eprintln!("DIAG loader inserted into cache, frames={}", data.frames.len());
                 }
 
                 let _ = req.tx.map(|t| t.send(result.clone()));
@@ -674,9 +670,7 @@ impl SampleLoader {
                     path: req.path,
                     result,
                 });
-                eprintln!("DIAG loader sent result to result_tx");
             }
-            eprintln!("DIAG loader thread exiting (rx closed)");
         });
 
         (Self { tx, thread: Some(thread) }, result_rx)
@@ -931,14 +925,12 @@ impl SampleEngine {
 
         // Processar resultados de carregamento assíncrono
         while let Ok(result) = self.loader_rx.try_recv() {
-            eprintln!("DIAG process_commands got loader_rx result: {:?}", result.result.is_ok());
             match result {
                 LoadResult { path, result: Ok(data) } => {
                     let path_buf = PathBuf::from(&path);
-                    let _data_size = (data.frames.len() as u64) * (std::mem::size_of::<Sample>() as u64);
+                    let data_size = (data.frames.len() as u64) * (std::mem::size_of::<Sample>() as u64);
                     self.cache.lock().unwrap().insert(path_buf, data);
                     self.stats.cache_misses.fetch_add(1, Ordering::Relaxed);
-                    eprintln!("DIAG process_commands inserted into cache for {}", path);
                     self.current_sample_path = Some(path);
                 }
                 _ => {}
@@ -1120,44 +1112,6 @@ mod tests {
     }
 
     #[test]
-    fn diag_load_wav_file_direct() {
-        let path = "/tmp/nexus_test_engine_async.wav";
-        create_test_wav(path);
-        match load_wav_file(path) {
-            Ok(data) => {
-                println!("DIAG direct OK: sr={} ch={} frames={} total={}", data.sample_rate, data.channels, data.frames.len(), data.total_frames);
-            }
-            Err(e) => {
-                println!("DIAG direct ERR: {:?}", e);
-                panic!("direct load_wav_file failed");
-            }
-        }
-    }
-
-    #[test]
-    fn diag_async_flow() {
-        let path = "/tmp/nexus_test_engine_async.wav";
-        create_test_wav(path);
-
-        let mut se = SampleEngine::new(44100, 16, MemoryBudget::default());
-        se.load_wav(path).unwrap();
-
-        let (_cmd_tx, cmd_rx) = crossbeam_channel::unbounded::<AudioCommand>();
-        let mut loaded = false;
-        for i in 0..5000 {
-            se.process_commands(&cmd_rx);
-            if se.note_on_memory(path, 60, 100, 0).is_ok() {
-                loaded = true;
-                println!("DIAG async loaded at iteration {}", i);
-                break;
-            }
-            std::thread::yield_now();
-        }
-        println!("DIAG async loaded={} active_voices={}", loaded, se.active_voices());
-        assert!(loaded, "async not loaded");
-    }
-
-    #[test]
     fn wav_load_and_play_async() {
         let path = "/tmp/nexus_test_engine_async.wav";
         create_test_wav(path);
@@ -1167,19 +1121,22 @@ mod tests {
         // Carregar sample (assíncrono)
         se.load_wav(path).unwrap();
 
-        // Processar comandos múltiplas vezes para permitir carregamento assíncrono
+        // Processar comandos múltiplas vezes para permitir carregamento assíncrono.
+        // Cede CPU à thread de carregador a cada iteração, para que o carregamento
+        // assíncrono tenha tempo de ser escalonado e entregue pelo SO antes da
+        // próxima verificação. Sem isso, o busy-spin termina antes da thread
+        // de carregador iniciar, gerando falha de temporização.
         let (_cmd_tx, cmd_rx) = crossbeam_channel::unbounded::<AudioCommand>();
         let mut loaded = false;
         for _ in 0..5000 {
             se.process_commands(&cmd_rx);
-            // Tentar carregar novamente se ainda não carregou
-            let _ = se.load_wav(path);
             if se.note_on_memory(path, 60, 100, 0).is_ok() {
                 loaded = true;
                 break;
             }
+            std::thread::sleep(std::time::Duration::from_millis(1));
         }
-        assert!(loaded, "Sample não carregado após 5000 tentativas");
+        assert!(loaded, "Sample não carregado após aguardar o carregamento assíncrono");
         assert!(se.active_voices() > 0);
 
         let mut buffer = [0.0f32; 512];
