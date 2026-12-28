@@ -2625,8 +2625,12 @@ dependencies = [
 name = "nexus-vst3-plugin"
 version = "0.0.0"
 dependencies = [
+ "arc-swap",
+ "atomic_float",
+ "crossbeam-channel",
  "nexus-audio-engine",
  "nexus-core",
+ "nexus-midi-engine",
  "nexus-sample-engine",
  "serde",
  "serde_json",
