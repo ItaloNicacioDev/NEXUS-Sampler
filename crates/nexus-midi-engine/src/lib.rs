@@ -104,16 +104,18 @@ impl MidiEngine {
     /// Scans for available MIDI input ports and updates the internal list.
     /// Call this before presenting ports to the user.
     pub fn scan_ports(&mut self) {
-        let ports = self.midi_in.ports();
-        self.available_ports = ports
-            .into_iter()
+        let port_infos: Vec<(usize, String)> = self
+            .midi_in
+            .ports()
+            .iter()
             .enumerate()
             .filter_map(|(i, p)| {
-                self.midi_in.port_name(&p).ok().map(|name| MidiPortInfo {
-                    index: i,
-                    name,
-                })
+                self.midi_in.port_name(p).ok().map(|name| (i, name))
             })
+            .collect();
+        self.available_ports = port_infos
+            .into_iter()
+            .map(|(index, name)| MidiPortInfo { index, name })
             .collect();
     }
 
