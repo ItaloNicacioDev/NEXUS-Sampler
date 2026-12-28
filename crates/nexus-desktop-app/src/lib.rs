@@ -94,14 +94,12 @@ impl DesktopApp {
                 let mono_len = frames.min(mono_slice.len());
 
                 // Drain all pending MIDI messages (non-blocking)
-                if let Some(ref midi_rx) = midi_rx {
-                    loop {
-                        match midi_rx.try_recv() {
-                            Ok(msg) => {
-                                se.handle_midi_event(msg);
-                            }
-                            Err(_) => break,
+                loop {
+                    match midi_rx.try_recv() {
+                        Ok(msg) => {
+                            se.handle_midi_event(msg);
                         }
+                        Err(_) => break,
                     }
                 }
 
@@ -191,16 +189,9 @@ impl DesktopApp {
 
     /// Initialize MIDI input and list available ports.
     pub fn init_midi(&mut self) -> Result<(), Box<dyn std::error::Error>> {
-        let midi_engine = self
-            .midi_engine
-            .as_mut()
-            .ok_or("Audio not initialized")?;
+        let midi_engine = self.midi_engine.as_mut().ok_or("Audio not initialized")?;
         midi_engine.scan_ports();
-        self.available_midi_ports = midi_engine
-            .ports()
-            .iter()
-            .map(|p| p.name.clone())
-            .collect();
+        self.available_midi_ports = midi_engine.ports().iter().map(|p| p.name.clone()).collect();
         Ok(())
     }
 
