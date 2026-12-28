@@ -1,8 +1,7 @@
 //! VST3 plugin implementation for NEXUS Sampler.
 //!
 //! Esta implementação gera um plugin VST3 real instalável em DAWs Windows
-//! (Ableton Live, FL Studio, REAPER, etc.) usando NIH-plug para a interface VST3
-//! e C exports para compatibilidade com hosts que esperam a API C tradicional.
+//! (Ableton Live, FL Studio, REAPER, etc.) usando exportações C diretas.
 //!
 //! O plugin compartilha o mesmo motor de samples (nexus-audio-engine,
 //! nexus-sample-engine) com o aplicativo standalone.
@@ -12,13 +11,9 @@
 
 #![warn(missing_docs)]
 
-use nih_plug_core::buffer::Buffer;
-use nih_plug_core::params::Params;
-use nih_plug_vst3::Vst3Plugin;
 use nexus_audio_engine::AudioEngineConfig;
 use nexus_core::{cc, CoreError, CoreResult, MidiMessage, Sample};
-use nexus_midi_engine::MidiEngine;
-use nexus_sample_engine::{AudioCommand, MemoryBudget, SampleEngine};
+use nexus_sample_engine::{AudioCommand, LoadHandle, MemoryBudget, SampleEngine};
 use std::ffi::c_void;
 use std::sync::atomic::{AtomicBool, AtomicU32, Ordering};
 use std::sync::Arc;
@@ -115,19 +110,28 @@ impl Default for PluginState {
 
 /// Parâmetros do plugin para automação VST3.
 /// Usa AtomicF32 para leitura lock-free da thread de áudio.
-#[derive(Clone, Default)]
 pub struct PluginParams {
     pub volume: atomic_float::AtomicF32,
     pub pan: atomic_float::AtomicF32,
     pub tune: atomic_float::AtomicF32,
 }
 
-impl Params for PluginParams {
-    fn num_params(&self) -> usize {
+impl Default for PluginParams {
+    fn default() -> Self {
+        Self {
+            volume: atomic_float::AtomicF32::new(1.0),
+            pan: atomic_float::AtomicF32::new(0.0),
+            tune: atomic_float::AtomicF32::new(0.0),
+        }
+    }
+}
+
+impl PluginParams {
+    pub fn num_params() -> usize {
         PluginParam::COUNT
     }
 
-    fn param_value(&self, index: usize) -> f32 {
+    pub fn param_value(&self, index: usize) -> f32 {
         match index {
             0 => self.volume.load(Ordering::Relaxed),
             1 => self.pan.load(Ordering::Relaxed),
@@ -136,7 +140,7 @@ impl Params for PluginParams {
         }
     }
 
-    fn set_param_value(&self, index: usize, value: f32) {
+    pub fn set_param_value(&self, index: usize, value: f32) {
         match index {
             0 => self.volume.store(value, Ordering::Relaxed),
             1 => self.pan.store(value, Ordering::Relaxed),
@@ -145,7 +149,7 @@ impl Params for PluginParams {
         }
     }
 
-    fn param_name(&self, index: usize) -> &'static str {
+    pub fn param_name(&self, index: usize) -> &'static str {
         match index {
             0 => "Volume",
             1 => "Pan",
@@ -154,7 +158,7 @@ impl Params for PluginParams {
         }
     }
 
-    fn param_min(&self, index: usize) -> f32 {
+    pub fn param_min(&self, index: usize) -> f32 {
         match index {
             0 => 0.0,
             1 => -1.0,
@@ -163,7 +167,7 @@ impl Params for PluginParams {
         }
     }
 
-    fn param_max(&self, index: usize) -> f32 {
+    pub fn param_max(&self, index: usize) -> f32 {
         match index {
             0 => 2.0,
             1 => 1.0,
@@ -172,7 +176,7 @@ impl Params for PluginParams {
         }
     }
 
-    fn param_default(&self, index: usize) -> f32 {
+    pub fn param_default(&self, index: usize) -> f32 {
         match index {
             0 => 1.0,
             1 => 0.0,
@@ -230,11 +234,12 @@ impl PluginInstance {
     }
 
     /// Carrega um instrumento (WAV) para reprodução.
-    pub fn load_instrument(&mut self, path: &str) -> CoreResult<()> {
-        // Dispara carregamento assíncrono
-        let _handle = self.sample_engine.load_wav(path)?;
+    /// Retorna um LoadHandle para acompanhar a conclusão assíncrona.
+    pub fn load_instrument(&mut self, path: &str) -> CoreResult<LoadHandle> {
+        // Definir o caminho imediatamente (antes do carregamento assíncrono completar)
         self.loaded_instrument_path = Some(path.to_string());
-        Ok(())
+        // Dispara carregamento assíncrono
+        self.sample_engine.load_wav(path)
     }
 
     /// Processa um buffer de áudio estéreo (chamado na thread de áudio do host).
@@ -286,7 +291,8 @@ impl PluginInstance {
         }
 
         // Processa vozes através do SampleEngine
-        self.sample_engine.process(&mut self.left_buffer[..mono_len]);
+        self.sample_engine
+            .process(&mut self.left_buffer[..mono_len]);
 
         // Aplica parâmetros (lock-free via AtomicF32)
         let vol = self.state.volume.load(Ordering::Relaxed);
@@ -521,7 +527,8 @@ pub unsafe extern "C" fn nexus_process(
         if !instance.is_active.load(Ordering::Relaxed) {
             // Plugin desativado: preencher com silêncio
             for ch in 0..num_channels {
-                let channel_buf = std::slice::from_raw_parts_mut(*buffer.add(ch as usize), num_samples as usize);
+                let channel_buf =
+                    std::slice::from_raw_parts_mut(*buffer.add(ch as usize), num_samples as usize);
                 for s in channel_buf.iter_mut() {
                     *s = 0.0;
                 }
@@ -755,8 +762,6 @@ pub unsafe extern "C" fn nexus_restore_state(
     }
 }
 
-use nexus_core::CoreResult;
-
 #[cfg(test)]
 mod tests {
     use super::*;
@@ -764,8 +769,8 @@ mod tests {
     #[test]
     fn plugin_instance_creates() {
         let mut instance = PluginInstance::new(44100, 512);
-        let mut left = [0.5f32; 1024];
-        let mut right = [0.5f32; 1024];
+        let mut left = [0.5f32; 512];
+        let mut right = [0.5f32; 512];
         instance.process_stereo(&mut left, &mut right);
         // Com volume 1.0 e sem instrumento, buffers devem ser silêncio (0.0)
         assert!(left.iter().all(|s| *s == 0.0));
@@ -797,23 +802,33 @@ mod tests {
 
     #[test]
     fn plugin_process_stereo_pan() {
+        let path = "/tmp/nexus_test_vst3_pan.wav";
+        create_test_wav(path);
+
         let mut instance = PluginInstance::new(44100, 1024);
+        let handle = instance.load_instrument(path).unwrap();
+        let _ = handle.wait();
+
         instance.set_parameter(0, 1.0); // volume máximo
         instance.set_parameter(1, -1.0); // pan totalmente à esquerda
 
-        // Injetar áudio sintético diretamente no buffer esquerdo do SampleEngine
-        // (simulando um sample carregado)
-        for s in instance.left_buffer.iter_mut().take(100) {
-            *s = 1.0;
-        }
+        // Tocar uma nota
+        instance.note_on(60, 100, 0);
 
         let mut left = [0.0f32; 100];
         let mut right = [0.0f32; 100];
         instance.process_stereo(&mut left, &mut right);
 
-        // Com pan à esquerda, o canal esquerdo deve ter áudio e o direito deve ser silêncio
-        assert!(left.iter().any(|s| *s != 0.0), "Canal esquerdo deve ter áudio com pan à esquerda");
-        assert!(right.iter().all(|s| *s == 0.0), "Canal direito deve ser silêncio com pan totalmente à esquerda");
+        // Com pan totalmente à esquerda, o canal direito deve ser silêncio
+        // (ou muito próximo) e o canal esquerdo deve ter áudio
+        assert!(
+            left.iter().any(|s| *s != 0.0),
+            "Canal esquerdo deve ter áudio com pan à esquerda"
+        );
+        assert!(
+            right.iter().all(|s| *s == 0.0),
+            "Canal direito deve ser silêncio com pan totalmente à esquerda"
+        );
     }
 
     #[test]
@@ -861,7 +876,8 @@ mod tests {
         create_test_wav(path);
 
         let mut instance = PluginInstance::new(44100, 512);
-        instance.load_instrument(path).unwrap();
+        let handle = instance.load_instrument(path).unwrap();
+        let _ = handle.wait();
 
         // Enviar Note On
         instance.note_on(60, 100, 0);
@@ -879,7 +895,8 @@ mod tests {
         create_test_wav(path);
 
         let mut instance = PluginInstance::new(44100, 512);
-        instance.load_instrument(path).unwrap();
+        let handle = instance.load_instrument(path).unwrap();
+        let _ = handle.wait();
 
         // Note On: 0x90, note 60, velocity 100
         instance.midi_event(0x90, 60, 100);
@@ -896,7 +913,8 @@ mod tests {
         create_test_wav(path);
 
         let mut instance = PluginInstance::new(44100, 512);
-        instance.load_instrument(path).unwrap();
+        let handle = instance.load_instrument(path).unwrap();
+        let _ = handle.wait();
 
         // Note On com velocity 0 = Note Off
         instance.midi_event(0x90, 60, 0);
@@ -909,7 +927,8 @@ mod tests {
         create_test_wav(path);
 
         let mut instance = PluginInstance::new(44100, 512);
-        instance.load_instrument(path).unwrap();
+        let handle = instance.load_instrument(path).unwrap();
+        let _ = handle.wait();
 
         // Note On
         instance.midi_event(0x90, 60, 100);
@@ -932,7 +951,8 @@ mod tests {
         create_test_wav(path);
 
         let mut instance = PluginInstance::new(44100, 512);
-        instance.load_instrument(path).unwrap();
+        let handle = instance.load_instrument(path).unwrap();
+        let _ = handle.wait();
 
         // Tocar múltiplas notas
         instance.midi_event(0x90, 60, 100);
@@ -960,7 +980,8 @@ mod tests {
         create_test_wav(path);
 
         let mut instance = PluginInstance::new(44100, 512);
-        instance.load_instrument(path).unwrap();
+        let handle = instance.load_instrument(path).unwrap();
+        let _ = handle.wait();
         instance.midi_event(0x90, 60, 100);
 
         // Desativar plugin
