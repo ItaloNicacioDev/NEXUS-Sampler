@@ -14,9 +14,7 @@
 
 use crossbeam_channel::{Receiver, Sender};
 use midir::{MidiInput, MidiInputConnection};
-use nexus_core::{
-    cc, MidiMessage,
-};
+use nexus_core::{cc, MidiMessage};
 use std::sync::atomic::{AtomicBool, Ordering};
 
 /// Information about an available MIDI input port.
@@ -108,9 +106,7 @@ impl MidiEngine {
                 .ports()
                 .iter()
                 .enumerate()
-                .filter_map(|(i, p)| {
-                    midi_in.port_name(p).ok().map(|name| (i, name))
-                })
+                .filter_map(|(i, p)| midi_in.port_name(p).ok().map(|name| (i, name)))
                 .collect();
             self.available_ports = port_infos
                 .into_iter()
@@ -139,8 +135,7 @@ impl MidiEngine {
 
     /// Returns the name of the currently selected port, if any.
     pub fn selected_port_name(&self) -> Option<String> {
-        self.selected_port_index
-            .and_then(|i| self.port_name(i))
+        self.selected_port_index.and_then(|i| self.port_name(i))
     }
 
     /// Connects to the MIDI input port at the given index.
@@ -171,9 +166,14 @@ impl MidiEngine {
         let sender = self.sender.clone();
 
         let connection = midi_in
-            .connect(port, "nexus-midi", move |_timestamp, message, _| {
-                Self::parse_midi_bytes(message, &sender);
-            }, ())
+            .connect(
+                port,
+                "nexus-midi",
+                move |_timestamp, message, _| {
+                    Self::parse_midi_bytes(message, &sender);
+                },
+                (),
+            )
             .map_err(|e| format!("Failed to connect to MIDI port: {}", e))?;
 
         self.connection = Some(connection);
