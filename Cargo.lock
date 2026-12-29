@@ -2574,6 +2574,20 @@ dependencies = [
 ]
 
 [[package]]
+name = "nexus-instrument-engine"
+version = "0.0.0"
+dependencies = [
+ "arc-swap",
+ "crossbeam-channel",
+ "nexus-core",
+ "nexus-eastwest-compat",
+ "nexus-format-readers",
+ "nexus-kontakt-compat",
+ "nexus-sample-engine",
+ "serde",
+]
+
+[[package]]
 name = "nexus-kontakt-compat"
 version = "0.0.0"
 dependencies = [
