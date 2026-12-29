@@ -427,21 +427,21 @@ fn parse_region(
     let hivel = params.get("hivel").and_then(|v| v.parse().ok()).unwrap_or(127);
     let pitch_keycenter = params.get("pitch_keycenter").and_then(|v| v.parse().ok()).unwrap_or(60);
 
-    let volume = params.get("volume").and_then(|v| v.parse().ok()).unwrap_or(0.0);
-    let pan = params.get("pan").and_then(|v| v.parse().ok()).unwrap_or(0.0);
-    let tune = params.get("tune").and_then(|v| v.parse().ok()).unwrap_or(0.0);
-    let transpose = params.get("transpose").and_then(|v| v.parse().ok()).unwrap_or(0);
+    let volume = params.get("volume").and_then(|v| v.parse::<f32>().ok()).unwrap_or(0.0);
+    let pan = params.get("pan").and_then(|v| v.parse::<f32>().ok()).unwrap_or(0.0);
+    let tune = params.get("tune").and_then(|v| v.parse::<f32>().ok()).unwrap_or(0.0);
+    let transpose = params.get("transpose").and_then(|v| v.parse::<i32>().ok()).unwrap_or(0);
 
-    let offset = params.get("offset").and_then(|v| v.parse().ok()).unwrap_or(0);
-    let end = params.get("end").and_then(|v| v.parse().ok());
+    let offset = params.get("offset").and_then(|v| v.parse::<u64>().ok()).unwrap_or(0);
+    let end = params.get("end").and_then(|v| v.parse::<u64>().ok());
 
-    let loop_start = params.get("loop_start").and_then(|v| v.parse().ok());
-    let loop_end = params.get("loop_end").and_then(|v| v.parse().ok());
+    let loop_start = params.get("loop_start").and_then(|v| v.parse::<u64>().ok());
+    let loop_end = params.get("loop_end").and_then(|v| v.parse::<u64>().ok());
 
     let loop_mode = params.get("loop_mode").map(|s| s.as_str()).unwrap_or("no_loop");
 
     let articulation = params.get("sw_label").cloned().or_else(|| {
-        params.get("sw_down").and_then(|v| v.parse().ok()).and_then(|n| {
+        params.get("sw_down").and_then(|v| v.parse::<u32>().ok()).and_then(|n| {
             // Simple mapping: sw_down note maps to articulation name
             Some(format!("sw_{}", n))
         })
@@ -455,7 +455,7 @@ fn parse_region(
         hivel,
         pitch_keycenter,
         sample_path,
-        sample_offset_frames: params.get("offset").and_then(|e| e.parse::<u64>().ok()),
+        sample_offset_frames: params.get("offset").and_then(|e| e.parse::<u64>().ok()).unwrap_or(0),
         sample_length_frames: params.get("end").and_then(|e| e.parse::<u64>().ok()),
         loop_start: params.get("loop_start").and_then(|l| l.parse::<u64>().ok()),
         loop_end: params.get("loop_end").and_then(|l| l.parse::<u64>().ok()),
@@ -467,14 +467,14 @@ fn parse_region(
 
 /// Parse a keyswitch definition from region params.
 fn parse_keyswitch(params: &HashMap<String, String>) -> Option<KeyswitchDefinition> {
-    let sw_lokey = params.get("sw_lokey")?.parse().ok()?;
-    let sw_hikey = params.get("sw_hikey").and_then(|v| v.parse().ok());
+    let sw_lokey = params.get("sw_lokey")?.parse::<u32>().ok()?;
+    let sw_hikey = params.get("sw_hikey").and_then(|v| v.parse::<u32>().ok());
     let sw_label = params.get("sw_label")?.clone();
 
     Some(KeyswitchDefinition {
-        note: sw_lokey,
+        note: sw_lokey as u8,
         articulation: sw_label,
-        channel: params.get("sw_channel").and_then(|v| v.parse().ok()),
+        channel: params.get("sw_channel").and_then(|v| v.parse::<u8>().ok()),
     })
 }
 
