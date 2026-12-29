@@ -2549,6 +2549,13 @@ dependencies = [
 ]
 
 [[package]]
+name = "nexus-eastwest-compat"
+version = "0.0.0"
+dependencies = [
+ "nexus-core",
+]
+
+[[package]]
 name = "nexus-effects-engine"
 version = "0.0.0"
 dependencies = [
