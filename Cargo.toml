@@ -18,6 +18,7 @@ members = [
     "crates/nexus-settings",
     "crates/nexus-diagnostics",
     "crates/nexus-eastwest-compat",
+    "crates/nexus-instrument-engine",
 ]
 exclude = []
 
@@ -43,6 +44,8 @@ nexus-desktop-app = { path = "crates/nexus-desktop-app" }
 nexus-vst3-plugin = { path = "crates/nexus-vst3-plugin" }
 nexus-settings = { path = "crates/nexus-settings" }
 nexus-diagnostics = { path = "crates/nexus-diagnostics" }
+nexus-eastwest-compat = { path = "crates/nexus-eastwest-compat" }
+nexus-instrument-engine = { path = "crates/nexus-instrument-engine" }
 
 # External core
 serde = { version = "1", features = ["derive"] }
