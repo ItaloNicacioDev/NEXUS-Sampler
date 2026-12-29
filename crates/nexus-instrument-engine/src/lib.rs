@@ -32,9 +32,10 @@ use nexus_format_readers::{
     UniversalReader, SfzReader, DecentSamplerReader,
 };
 use nexus_kontakt_compat::KontaktCompat;
-use nexus_eastwest_compat::EastWestCompat;
+use nexus_eastwest_compat::{EastWestCompat, OpusFormat};
 use serde::{Deserialize, Serialize};
 use std::collections::HashMap;
+use std::io::Read;
 use std::path::{Path, PathBuf};
 use std::sync::atomic::{AtomicBool, AtomicU64, AtomicUsize, Ordering};
 use std::sync::{Arc, Mutex, RwLock};
