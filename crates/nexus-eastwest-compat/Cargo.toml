@@ -1,0 +1,9 @@
+# nexus-eastwest-compat - EastWest OPUS format compatibility layer for NEXUS Sampler
+
+[package]
+name = "nexus-eastwest-compat"
+description = "EastWest OPUS format compatibility layer for NEXUS Sampler"
+edition = "2021"
+
+[dependencies]
+nexus-core = { workspace = true }
