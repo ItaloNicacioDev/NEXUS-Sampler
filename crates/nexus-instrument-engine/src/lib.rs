@@ -32,7 +32,7 @@ use nexus_format_readers::{
     UniversalReader, SfzReader, DecentSamplerReader,
 };
 use nexus_kontakt_compat::KontaktCompat;
-use nexus_eastwest_compat::{EastWestCompat, OpusFormat};
+use nexus_eastwest_compat::EastWestCompat;
 use serde::{Deserialize, Serialize};
 use std::collections::HashMap;
 use std::io::Read;
@@ -52,7 +52,7 @@ pub enum InstrumentLoadState {
     Pending,
     /// Instrument loaded successfully.
     Loaded,
-    /// Loading failed.
+    /// Instrument loading failed.
     Failed,
 }
 
@@ -140,7 +140,7 @@ impl InstrumentRegistry {
     }
 
     /// Register an instrument in the registry.
-    pub fn register(&self, definition: InstrumentDefinition) -> InstrumentId {
+    pub fn register(&mut self, definition: InstrumentDefinition) -> InstrumentId {
         let id = InstrumentId(self.next_id.fetch_add(1, Ordering::Relaxed));
         let handle = InstrumentHandle {
             id,
@@ -556,7 +556,7 @@ pub struct MidiMappingEngine {
     parameter_values: HashMap<String, f32>,
 }
 
-/// A mapped CC parameter.
+/// A mapped CC message.
 #[derive(Debug, Clone)]
 pub struct MappedCc {
     pub cc_number: u8,
@@ -638,7 +638,6 @@ impl InstrumentEngine {
             mapping_engine: Arc::new(Mutex::new(SampleMappingEngine::new())),
             articulation_engine: Arc::new(Mutex::new(ArticulationEngine::new())),
             midi_mapping_engine: Arc::new(Mutex::new(MidiMappingEngine::new())),
-            loader: None,
         }
     }
 
@@ -677,7 +676,7 @@ impl InstrumentEngine {
 
     /// Find zone for a note/velocity.
     pub fn find_zone(&self, instrument_id: InstrumentId, note: u8, velocity: u8) -> Option<MappedZone> {
-        let instrument = self.registry.get(instrument_id)?;
+        let _instrument = self.registry.get(instrument_id)?;
         let mapping_engine = self.mapping_engine.lock().unwrap();
         mapping_engine.find_zone(note, velocity).cloned()
     }
@@ -755,7 +754,7 @@ mod tests {
     #[test]
     fn instrument_registry_register_and_get() {
         let registry = InstrumentRegistry::new();
-        let def = InstrumentDefinition {
+        let definition = InstrumentDefinition {
             name: "Test Instrument".to_string(),
             author: None,
             vendor: None,
@@ -771,7 +770,7 @@ mod tests {
             cc_mappings: vec![],
             playback_params: PlaybackParameters::default(),
         };
-        let id = registry.register(def);
+        let id = registry.register(definition);
         assert_eq!(registry.count(), 1);
         assert!(registry.get(id).is_some());
     }
@@ -825,7 +824,7 @@ mod tests {
     fn mapping_engine_zone_lookup() {
         let mut engine = SampleMappingEngine::new();
         let instrument = InstrumentDefinition {
-            name: "Test".to_string(),
+            name: "Test Instrument".to_string(),
             author: None,
             vendor: None,
             category: None,
@@ -867,7 +866,7 @@ mod tests {
     fn articulation_engine_switch() {
         let mut engine = ArticulationEngine::new();
         let instrument = InstrumentDefinition {
-            name: "Test".to_string(),
+            name: "Test Instrument".to_string(),
             author: None,
             vendor: None,
             category: None,
@@ -906,7 +905,7 @@ mod tests {
     fn midi_mapping_engine_cc() {
         let mut engine = MidiMappingEngine::new();
         let instrument = InstrumentDefinition {
-            name: "Test".to_string(),
+            name: "Test Instrument".to_string(),
             author: None,
             vendor: None,
             category: None,
@@ -920,7 +919,7 @@ mod tests {
             filters: vec![],
             cc_mappings: vec![
                 CcMapping {
-                    cc: 64,
+                    cc_number: 64,
                     parameter_name: "sustain".to_string(),
                     min_value: 0.0,
                     max_value: 1.0,
