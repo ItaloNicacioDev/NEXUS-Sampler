@@ -260,7 +260,7 @@ impl FormatDetector {
             "nki" | "nkm" | "nkx" | "nkc" | "ncw" | "nicnt" => {
                 Some(FormatType::Kontakt)
             }
-            "ewi" | "opus" => Some(OpusFormat::EastWest),
+            "ewi" | "opus" => Some(FormatType::EastWest),
             _ => None,
         }
     }
@@ -580,7 +580,7 @@ impl MidiMappingEngine {
 
         for cc in &definition.cc_mappings {
             self.cc_mappings.push(MappedCc {
-                cc: cc.cc_number,
+                cc_number: cc.cc_number,
                 parameter_name: cc.parameter_name.clone(),
                 min_value: cc.min_value,
                 max_value: cc.max_value,
@@ -591,7 +591,7 @@ impl MidiMappingEngine {
 
     /// Process a MIDI CC message.
     pub fn process_cc(&mut self, cc_number: u8, value: u8) -> Option<(String, f32)> {
-        let mapping = self.cc_mappings.iter().find(|m| m.cc == cc_number)?;
+        let mapping = self.cc_mappings.iter().find(|m| m.cc_number == cc_number)?;
         let normalized = value as f32 / 127.0;
         let mapped_value = mapping.min_value + normalized * (mapping.max_value - mapping.min_value);
         self.parameter_values.insert(mapping.parameter_name.clone(), mapped_value);
