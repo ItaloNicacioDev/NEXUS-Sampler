@@ -662,7 +662,7 @@ impl InstrumentEngine {
     }
 
     /// Map zones from an instrument to the mapping engine.
-    pub fn map_instrument_zones(&self, instrument_id: InstrumentId) -> CoreResult<()> {
+    pub fn map_instrument_zones(&mut self, instrument_id: InstrumentId) -> CoreResult<()> {
         let instrument = self.registry.get(instrument_id)
             .ok_or_else(|| CoreError::InstrumentNotFound(format!("Instrument {:?} not found", instrument_id)))?;
         self.mapping_engine.lock().unwrap().map_zones(&instrument, &self.resolver);
@@ -676,63 +676,67 @@ impl InstrumentEngine {
 
     /// Find zone for a note/velocity.
     pub fn find_zone(&self, instrument_id: InstrumentId, note: u8, velocity: u8) -> Option<MappedZone> {
-        let _instrument = self.registry.get(instrument_id)?;
+        let instrument = match self.registry.get(instrument_id) {
+            Some(i) => i,
+            None => return None,
+        };
+        let _ = instrument;
         let mapping_engine = self.mapping_engine.lock().unwrap();
         mapping_engine.find_zone(note, velocity).cloned()
     }
 
     /// Find velocity layer for a velocity.
     pub fn find_velocity_layer(&self, instrument_id: InstrumentId, velocity: u8) -> Option<MappedVelocityLayer> {
-        let _instrument = self.registry.get(instrument_id)?;
+        let _instrument = self.registry.get(instrument_id);
         let mapping_engine = self.mapping_engine.lock().unwrap();
         mapping_engine.find_velocity_layer(velocity).cloned()
     }
 
     /// Get current articulation.
     pub fn get_current_articulation(&self, instrument_id: InstrumentId) -> Option<String> {
-        let _instrument = self.registry.get(instrument_id)?;
+        let _instrument = self.registry.get(instrument_id);
         self.articulation_engine.lock().unwrap().current_articulation().map(|s| s.to_string())
     }
 
     /// Switch articulation by keyswitch note.
     pub fn switch_articulation_by_keyswitch(&self, instrument_id: InstrumentId, note: u8) -> Option<String> {
-        let _instrument = self.registry.get(instrument_id)?;
+        let _instrument = self.registry.get(instrument_id);
         self.articulation_engine.lock().unwrap().switch_articulation_by_keyswitch(note).map(|s| s.to_string())
     }
 
     /// Switch articulation by name.
     pub fn switch_articulation(&self, instrument_id: InstrumentId, name: &str) -> bool {
-        let _instrument = self.registry.get(instrument_id)?;
+        let _instrument = self.registry.get(instrument_id);
         self.articulation_engine.lock().unwrap().switch_articulation(name)
     }
 
     /// Process a MIDI CC message.
     pub fn process_cc(&self, instrument_id: InstrumentId, cc_number: u8, value: u8) -> Option<(String, f32)> {
-        let _instrument = self.registry.get(instrument_id)?;
+        let _instrument = self.registry.get(instrument_id);
         self.midi_mapping_engine.lock().unwrap().process_cc(cc_number, value)
     }
 
     /// Get parameter value.
     pub fn get_parameter(&self, instrument_id: InstrumentId, name: &str) -> Option<f32> {
-        let _instrument = self.registry.get(instrument_id)?;
+        let _instrument = self.registry.get(instrument_id);
         self.midi_mapping_engine.lock().unwrap().get_parameter(name)
     }
 
     /// Get all parameter values.
     pub fn get_all_parameters(&self, instrument_id: InstrumentId) -> HashMap<String, f32> {
-        let _instrument = self.registry.get(instrument_id)?;
+        let _instrument = self.registry.get(instrument_id);
         self.midi_mapping_engine.lock().unwrap().get_all_parameters().clone()
     }
 
     /// Reset a Round Robin group.
     pub fn reset_round_robin_group(&self, instrument_id: InstrumentId, group_name: &str) {
-        let _instrument = self.registry.get(instrument_id)?;
+        let _instrument = self.registry.get(instrument_id);
         self.mapping_engine.lock().unwrap().reset_round_robin_group(group_name);
     }
 
     /// Get next sample from a Round Robin group.
     pub fn next_round_robin_sample(&self, instrument_id: InstrumentId, group_name: &str) -> Option<PathBuf> {
-        let _instrument = self.registry.get(instrument_id)?;
+        let _instrument = self.registry.get(instrument_id);
         self.mapping_engine.lock().unwrap().next_round_robin_sample(group_name).cloned()
     }
 }
@@ -754,7 +758,7 @@ mod tests {
     #[test]
     fn instrument_registry_register_and_get() {
         let registry = InstrumentRegistry::new();
-        let definition = InstrumentDefinition {
+        let def = InstrumentDefinition {
             name: "Test Instrument".to_string(),
             author: None,
             vendor: None,
@@ -770,7 +774,7 @@ mod tests {
             cc_mappings: vec![],
             playback_params: PlaybackParameters::default(),
         };
-        let id = registry.register(definition);
+        let id = registry.register(def);
         assert_eq!(registry.count(), 1);
         assert!(registry.get(id).is_some());
     }
