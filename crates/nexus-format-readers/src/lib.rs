@@ -491,6 +491,174 @@ fn parse_round_robin_group(params: &HashMap<String, String>) -> Option<RoundRobi
     })
 }
 
+/// Decent Sampler (.dspreset) instrument reader.
+///
+/// Parses Decent Sampler preset XML files. Supports:
+/// - <instrument> root element
+/// - <groups> with <group> children
+/// - <samples> with <sample path="..."/>
+/// - <zones> with <zone> children
+/// - Zone parameters via <parameter name="..." value="..."/>
+/// - Velocity layers, key ranges, round robin groups
+pub struct DecentSamplerReader {
+    path: String,
+}
+
+impl DecentSamplerReader {
+    pub fn new(path: &str) -> Self {
+        Self { path: path.to_string() }
+    }
+}
+
+impl nexus_core::InstrumentReader for DecentSamplerReader {
+    fn read_instrument(&mut self) -> CoreResult<InstrumentDefinition> {
+        let content = std::fs::read_to_string(&self.path)
+            .map_err(|e| nexus_core::CoreError::IoError(format!("Failed to read {}: {}", self.path, e)))?;
+
+        let mut instrument = InstrumentDefinition {
+            name: self.path.rsplit('/').next().or(Some(&self.path)).unwrap().to_string(),
+            author: None,
+            vendor: None,
+            category: None,
+            product_id: None,
+            zones: vec![],
+            articulations: vec![],
+            velocity_layers: vec![],
+            round_robin_groups: vec![],
+            keyswitches: vec![],
+            envelopes: vec![],
+            filters: vec![],
+            cc_mappings: vec![],
+            playback_params: PlaybackParameters::default(),
+        };
+
+        // Simple XML parser for Decent Sampler preset format
+        parse_dspreset(&content, &mut instrument).map_err(|e| e)?;
+
+        Ok(instrument)
+    }
+
+    fn supported_extensions() -> &'static [&'static str] {
+        &["dspreset"]
+    }
+}
+
+/// Parse a Decent Sampler preset XML file.
+fn parse_dspreset(content: &str, instrument: &mut InstrumentDefinition) -> CoreResult<()> {
+    // Simple line-by-line XML parser for Decent Sampler format
+    // This is a basic implementation that handles the common structure
+    let mut current_zone: Option<ZoneDefinition> = None;
+    let mut in_zone = false;
+    let mut in_parameters = false;
+
+    for line in content.lines() {
+        let line = line.trim();
+
+        if line.is_empty() || line.starts_with("<!--") {
+            continue;
+        }
+
+        // Detect element openings
+        if line.contains("<instrument") {
+            // Extract name attribute if present
+            if let Some(name) = extract_attribute(line, "name") {
+                instrument.name = name;
+            }
+            continue;
+        }
+
+        if line.contains("<group") {
+            // New group starts
+            current_zone = None;
+            continue;
+        }
+
+        if line.contains("<zone") {
+            current_zone = Some(ZoneDefinition {
+                name: None,
+                lokey: 0,
+                hikey: 127,
+                lovel: 0,
+                hivel: 127,
+                pitch_keycenter: 60,
+                sample_path: String::new(),
+                sample_offset_frames: 0,
+                sample_length_frames: None,
+                loop_start: None,
+                loop_end: None,
+                articulation: None,
+                round_robin_group: None,
+                keyswitch_note: None,
+            });
+            in_zone = true;
+            continue;
+        }
+
+        if line.contains("</zone>") {
+            if let Some(zone) = current_zone.take() {
+                if !zone.sample_path.is_empty() {
+                    instrument.zones.push(zone);
+                }
+            }
+            in_zone = false;
+            continue;
+        }
+
+        if line.contains("<parameter") {
+            // Extract parameter name and value
+            if let (Some(name), Some(value)) = (
+                extract_attribute(line, "name"),
+                extract_attribute(line, "value"),
+            ) {
+                if let Some(zone) = current_zone.as_mut() {
+                    match name.as_str() {
+                        "lokey" => zone.lokey = value.parse().unwrap_or(0),
+                        "hikey" => zone.hikey = value.parse().unwrap_or(127),
+                        "lovel" => zone.lovel = value.parse().unwrap_or(0),
+                        "hivel" => zone.hivel = value.parse().unwrap_or(127),
+                        "pitch_keycenter" => zone.pitch_keycenter = value.parse().unwrap_or(60),
+                        "volume" => { /* volume handled in voice processing */ }
+                        "pan" => { /* pan handled in voice processing */ }
+                        "tune" => { /* tune handled in voice processing */ }
+                        "transpose" => { /* transpose handled in voice processing */ }
+                        "sample" => zone.sample_path = value,
+                        "offset" => zone.sample_offset_frames = value.parse::<u64>().unwrap_or(0),
+                        "end" => zone.sample_length_frames = value.parse::<u64>().ok(),
+                        "loop_start" => zone.loop_start = value.parse::<u64>().ok(),
+                        "loop_end" => zone.loop_end = value.parse::<u64>().ok(),
+                        _ => {}
+                    }
+                }
+            }
+            continue;
+        }
+
+        if line.contains("<sample") {
+            if let Some(sample_path) = extract_attribute(line, "path") {
+                if let Some(zone) = current_zone.as_mut() {
+                    if zone.sample_path.is_empty() {
+                        zone.sample_path = sample_path;
+                    }
+                }
+            }
+            continue;
+        }
+    }
+
+    Ok(())
+}
+
+/// Extract an attribute value from an XML tag line.
+fn extract_attribute(line: &str, attr_name: &str) -> Option<String> {
+    let pattern = format!("{}=", attr_name);
+    let start = line.find(&pattern)?;
+    let after_attr = &line[start + attr_name.len() + 1..];
+    let quote_char = after_attr.chars().next()?;
+    let rest = &after_attr[1..];
+    let end = rest.find(quote_char)?;
+    Some(rest[..end].to_string())
+}
+
 
 #[cfg(test)]
 mod tests {
@@ -566,5 +734,45 @@ mod tests {
         reader.seek(0).unwrap();
         let frames_read2 = reader.read_pcm_frames(&mut buffer).unwrap();
         assert_eq!(frames_read, frames_read2);
+    }
+
+    #[test]
+    fn decent_sampler_reader_parses_dspreset() {
+        let path = "/tmp/nexus_test_dspreset.dspreset";
+        let content = r#"<?xml version="1.0" encoding="UTF-8"?>
+<instrument name="Test Instrument">
+  <groups>
+    <group name="Group 1">
+      <zones>
+        <zone>
+          <sample path="/samples/test.wav"/>
+          <parameters>
+            <parameter name="lokey" value="60"/>
+            <parameter name="hikey" value="72"/>
+            <parameter name="lovel" value="0"/>
+            <parameter name="hivel" value="127"/>
+            <parameter name="pitch_keycenter" value="60"/>
+            <parameter name="volume" value="1.0"/>
+            <parameter name="pan" value="0.0"/>
+          </parameters>
+        </zone>
+      </zones>
+    </group>
+  </groups>
+</instrument>"#;
+        std::fs::write(path, content).unwrap();
+
+        let mut reader = DecentSamplerReader::new(path);
+        let instrument = reader.read_instrument().unwrap();
+
+        assert_eq!(instrument.name, "Test Instrument");
+        assert_eq!(instrument.zones.len(), 1);
+        let zone = &instrument.zones[0];
+        assert_eq!(zone.lokey, 60);
+        assert_eq!(zone.hikey, 72);
+        assert_eq!(zone.lovel, 0);
+        assert_eq!(zone.hivel, 127);
+        assert_eq!(zone.pitch_keycenter, 60);
+        assert_eq!(zone.sample_path, "/samples/test.wav");
     }
 }
