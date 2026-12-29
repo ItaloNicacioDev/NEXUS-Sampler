@@ -620,7 +620,6 @@ pub struct InstrumentEngine {
     mapping_engine: Arc<Mutex<SampleMappingEngine>>,
     articulation_engine: Arc<Mutex<ArticulationEngine>>,
     midi_mapping_engine: Arc<Mutex<MidiMappingEngine>>,
-    loader: Option<Box<dyn InstrumentLoader>>,
 }
 
 impl Default for InstrumentEngine {
