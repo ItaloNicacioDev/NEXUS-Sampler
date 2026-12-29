@@ -15,4 +15,3 @@ nexus-eastwest-compat = { workspace = true }
 serde = { workspace = true, features = ["derive"] }
 arc-swap = { workspace = true }
 crossbeam-channel = { workspace = true }
-std::collections::HashMap = { workspace = true }
