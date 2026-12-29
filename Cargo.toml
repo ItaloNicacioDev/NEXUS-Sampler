@@ -17,6 +17,7 @@ members = [
     "crates/nexus-vst3-plugin",
     "crates/nexus-settings",
     "crates/nexus-diagnostics",
+    "crates/nexus-eastwest-compat",
 ]
 exclude = []
 
