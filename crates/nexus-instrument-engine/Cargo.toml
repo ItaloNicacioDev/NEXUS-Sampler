@@ -1,0 +1,18 @@
+# nexus-instrument-engine - Universal Instrument Engine for NEXUS Sampler
+# Instrument loading, registry, sample mapping, articulation, and MIDI mapping
+
+[package]
+name = "nexus-instrument-engine"
+description = "Universal instrument engine for NEXUS Sampler"
+edition = "2021"
+
+[dependencies]
+nexus-core = { workspace = true }
+nexus-sample-engine = { workspace = true }
+nexus-format-readers = { workspace = true }
+nexus-kontakt-compat = { workspace = true }
+nexus-eastwest-compat = { workspace = true }
+serde = { workspace = true, features = ["derive"] }
+arc-swap = { workspace = true }
+crossbeam-channel = { workspace = true }
+std::collections::HashMap = { workspace = true }
