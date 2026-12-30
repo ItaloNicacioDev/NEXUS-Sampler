@@ -19,3 +19,4 @@ serde_json = { workspace = true }
 crossbeam-channel = { workspace = true }
 atomic-float = { workspace = true }
 arc-swap = { workspace = true }
+egui = { workspace = true }
