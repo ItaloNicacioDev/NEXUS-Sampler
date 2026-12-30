@@ -1,13 +1,13 @@
-//! VST3 plugin implementation for NEXUS Sampler.
+﻿//! VST3 plugin implementation for NEXUS Sampler.
 //!
-//! Esta implementação gera um plugin VST3 real instalável em DAWs Windows
-//! (Ableton Live, FL Studio, REAPER, etc.) usando exportações C diretas.
+//! Esta implementa��o gera um plugin VST3 real instal�vel em DAWs Windows
+//! (Ableton Live, FL Studio, REAPER, etc.) usando exporta��es C diretas.
 //!
 //! O plugin compartilha o mesmo motor de samples (nexus-audio-engine,
 //! nexus-sample-engine) com o aplicativo standalone.
 //!
-//! Todas as operações na thread de áudio são lock-free: usa AtomicF32 para
-//! parâmetros, buffers pré-alocados, sem I/O de disco, sem alocações.
+//! Todas as opera��es na thread de �udio s�o lock-free: usa AtomicF32 para
+//! par�metros, buffers pr�-alocados, sem I/O de disco, sem aloca��es.
 
 #![warn(missing_docs)]
 
@@ -44,7 +44,7 @@ pub const PLUGIN_CATEGORY: &str = "Instrument|Sampler";
 // Plugin parameters
 // ============================================================================
 
-/// Identificadores de parâmetros (estáveis para automação VST3)
+/// Identificadores de par�metros (est�veis para automa��o VST3)
 #[derive(Clone, Copy, Debug, Eq, PartialEq)]
 pub enum PluginParam {
     Volume = 0,
@@ -144,8 +144,8 @@ impl Default for PluginState {
     }
 }
 
-/// Parâmetros do plugin para automação VST3.
-/// Usa AtomicF32 para leitura lock-free da thread de áudio.
+/// Par�metros do plugin para automa��o VST3.
+/// Usa AtomicF32 para leitura lock-free da thread de �udio.
 pub struct PluginParams {
     pub volume: atomic_float::AtomicF32,
     pub pan: atomic_float::AtomicF32,
@@ -258,24 +258,24 @@ impl PluginParams {
 // Plugin instance
 // ============================================================================
 
-/// Plugin instance - instância do plugin VST3
+/// Plugin instance - inst�ncia do plugin VST3
 pub struct PluginInstance {
-    /// Estado do plugin (usado para persistência VST3)
+    /// Estado do plugin (usado para persist�ncia VST3)
     state: Arc<PluginParams>,
-    /// Sample engine para reprodução real de samples
+    /// Sample engine para reprodu��o real de samples
     sample_engine: SampleEngine,
-    /// Caminho do instrumento carregado (para persistência)
+    /// Caminho do instrumento carregado (para persist�ncia)
     loaded_instrument_path: Option<String>,
-    /// Articulação atual
+    /// Articula��o atual
     pub current_articulation: std::sync::Mutex<Option<String>>,
-    /// Pré-alocado: buffers para processamento estéreo sem alocação
+    /// Pr�-alocado: buffers para processamento est�reo sem aloca��o
     left_buffer: Vec<Sample>,
     right_buffer: Vec<Sample>,
     /// Output buses (index 0 is main bus)
     pub output_buses: Vec<StereoBus>,
     /// Contador de ref para factory
     ref_count: AtomicU32,
-    /// Controle de ativação
+    /// Controle de ativa��o
     is_active: AtomicBool,
     /// Taxa de amostragem atual
     current_sample_rate: AtomicU32,
@@ -295,34 +295,34 @@ impl PluginInstance {
         Self {
             state: Arc::new(PluginParams::default()),
             sample_engine: SampleEngine::new(sample_rate, 64, MemoryBudget::default()),
-            loaded_instrument_path: None,
-            current_articulation: std::sync::Mutex::new(None),
-            left_buffer: vec![0.0; buffer_size],
-            right_buffer: vec![0.0; buffer_size],
-            output_buses: vec![StereoBus::new("Main", buffer_size)],
 
-            ref_count: AtomicU32::new(1),
-            is_active: AtomicBool::new(false),
-            current_sample_rate: AtomicU32::new(sample_rate),
-            current_block_size: AtomicU32::new(buffer_size as u32),
-        }
-    }
 
-    /// Carrega um instrumento (WAV) para reprodução.
-    /// Retorna um LoadHandle para acompanhar a conclusão assíncrona.
-    pub fn load_instrument(&mut self, path: &str) -> CoreResult<LoadHandle> {
-        // Definir o caminho imediatamente (antes do carregamento assíncrono completar)
-        self.loaded_instrument_path = Some(path.to_string());
-        // Dispara carregamento assíncrono
-        self.sample_engine.load_wav(path)
-    }
 
-    /// Processa um buffer de áudio estéreo (chamado na thread de áudio do host).
-    /// NÃO aloca, NÃO faz I/O de disco, NÃO bloqueia.
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+    /// N�O aloca, N�O faz I/O de disco, N�O bloqueia.
     pub fn process_stereo(&mut self, left: &mut [Sample], right: &mut [Sample]) {
         let len = left.len().min(right.len()).min(self.left_buffer.len());
 
-        // Preenche buffers pré-alocados com silêncio
+        // Preenche buffers pr�-alocados com sil�ncio
         for s in self.left_buffer.iter_mut().take(len) {
             *s = 0.0;
         }
@@ -330,10 +330,10 @@ impl PluginInstance {
             *s = 0.0;
         }
 
-        // Processa vozes através do SampleEngine (saída mono)
+        // Processa vozes atrav�s do SampleEngine (sa�da mono)
         self.sample_engine.process(&mut self.left_buffer[..len]);
 
-        // Aplica parâmetros (lock-free via AtomicF32)
+        // Aplica par�metros (lock-free via AtomicF32)
         let vol = self.state.volume.load(Ordering::Relaxed);
         let pan = self.state.pan.load(Ordering::Relaxed);
 
@@ -342,16 +342,109 @@ impl PluginInstance {
         let left_gain = pan_rad.cos() * vol;
         let right_gain = pan_rad.sin() * vol;
 
-        // Mixa mono para saída estéreo
-        for i in 0..len {
+        // Mixa mono para sa�da est�reo
+
+/// Process audio into multiple output buses (lock-free, no allocations).
+/// Each bus receives the same mono mix with independent gain/mute/solo.
+pub fn process_multi_output(&mut self, buffers: &mut [&mut [Sample]], num_channels: u32) {
+    let len = buffers.iter().map(|b| b.len()).min().unwrap_or(0).min(self.left_buffer.len());
+
+    // Preenche buffers pr�-alocados com sil�ncio
+    for buf in buffers.iter_mut() {
+        for s in buf.iter_mut().take(len) {
+            *s = 0.0;
+        }
+    }
+
+    // Processa vozes atrav�s do SampleEngine (sa�da mono)
+    self.sample_engine.process(&mut self.left_buffer[..len]);
+
+    // Aplica par�metros globais (lock-free via AtomicF32)
+    let vol = self.state.volume.load(Ordering::Relaxed);
+    let pan = self.state.pan.load(Ordering::Relaxed);
+
+    // Pan law: equal-power panning
+    let pan_rad = (pan + 1.0) * std::f32::consts::PI / 4.0;
+    let left_gain = pan_rad.cos() * vol;
+    let right_gain = pan_rad.sin() * vol;
+
+    // Verifica se algum bus est� em solo
+    let any_solo = self.output_buses.iter().any(|b| b.is_soloed());
+
+    for i in 0..len {
+        let sample = self.left_buffer[i];
+        for (bus_idx, buf) in buffers.iter_mut().enumerate() {
+            let bus = &self.output_buses[bus_idx];
+            if bus.is_muted() { continue; }
+            if any_solo && !bus.is_soloed() { continue; }
+
+            // Aplica ganho da barra
+            let bus_gain = bus.gain_value();
+            if bus.is_routed_to_main() {
+                buf[i] += sample * left_gain * bus_gain;
+            } else {
+                buf[i] += sample * bus_gain;
+            }
+        }
+    }
+}
+
+    }
+
+/// Process audio into multiple output buses (lock-free, no allocations).
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+    // Verifica se algum bus est? em solo
+    let any_solo = self.output_buses.iter().any(|b| b.is_soloed());
+
+    for i in 0..len {
+        let sample = self.left_buffer[i];
+        for (bus_idx, buf) in buffers.iter_mut().enumerate() {
+            let bus = &self.output_buses[bus_idx];
+            if bus.is_muted() { continue; }
+            if any_solo && !bus.is_soloed() { continue; }
+
+            // Aplica ganho da barra
+            let bus_gain = bus.gain_value();
+            if bus.is_routed_to_main() {
+                buf[i] += sample * left_gain * bus_gain;
+            } else {
+                buf[i] += sample * bus_gain;
+            }
+        }
+    }
+}
+
+
             let sample = self.left_buffer[i];
             left[i] = sample * left_gain;
             right[i] = sample * right_gain;
         }
     }
 
-    /// Processa um buffer de áudio genérico (mantido para compatibilidade com C API).
-    /// NÃO aloca, NÃO faz I/O de disco, NÃO bloqueia.
+    /// Processa um buffer de �udio gen�rico (mantido para compatibilidade com C API).
+    /// N�O aloca, N�O faz I/O de disco, N�O bloqueia.
     pub fn process(&mut self, buffer: &mut [Sample], num_channels: u32) {
         if num_channels == 0 {
             return;
@@ -360,19 +453,19 @@ impl PluginInstance {
         let num_samples = buffer.len() / num_channels as usize;
         let mono_len = num_samples.min(self.left_buffer.len());
 
-        // Preenche buffer esquerdo com silêncio
+        // Preenche buffer esquerdo com sil�ncio
         for s in self.left_buffer.iter_mut().take(mono_len) {
             *s = 0.0;
         }
 
-        // Processa vozes através do SampleEngine
+        // Processa vozes atrav�s do SampleEngine
         self.sample_engine
             .process(&mut self.left_buffer[..mono_len]);
 
-        // Aplica parâmetros (lock-free via AtomicF32)
+        // Aplica par�metros (lock-free via AtomicF32)
         let vol = self.state.volume.load(Ordering::Relaxed);
 
-        // Mixa mono para saída intercalada
+        // Mixa mono para sa�da intercalada
         for (frame_idx, sample_val) in self.left_buffer.iter().take(mono_len).enumerate() {
             let mixed = *sample_val * vol;
             for ch in 0..num_channels as usize {
@@ -381,7 +474,7 @@ impl PluginInstance {
         }
     }
 
-    /// Define um parâmetro (chamado pela thread de controle/UI).
+    /// Define um par�metro (chamado pela thread de controle/UI).
     /// Lock-free via AtomicF32.
     pub fn set_parameter(&self, param_id: u32, value: f32) {
         match param_id {
@@ -396,7 +489,7 @@ impl PluginInstance {
         }
     }
 
-    /// Obtém um parâmetro.
+    /// Obt�m um par�metro.
     pub fn get_parameter(&self, param_id: u32) -> f32 {
         match param_id {
             0 => self.state.volume.load(Ordering::Relaxed),
@@ -496,13 +589,13 @@ impl PluginInstance {
         let rate_u32 = rate as u32;
         self.current_sample_rate.store(rate_u32, Ordering::Relaxed);
         // Nota: mudar sample rate em tempo real requer reinicializar o SampleEngine.
-        // Em produção completa, recriaríamos o engine aqui.
+        // Em produ��o completa, recriar�amos o engine aqui.
     }
 
     /// Define o tamanho do buffer.
     pub fn set_block_size(&mut self, size: u32) {
         self.current_block_size.store(size, Ordering::Relaxed);
-        // Ajustar buffers pré-alocados se necessário
+        // Ajustar buffers pr�-alocados se necess�rio
         let size_usize = size as usize;
         if self.left_buffer.len() < size_usize {
             self.left_buffer.resize(size_usize, 0.0);
@@ -518,12 +611,12 @@ impl PluginInstance {
         }
     }
 
-    /// Define a articulação atual.
+    /// Define a articula��o atual.
     pub fn set_articulation(&self, name: String) {
         *self.current_articulation.lock().unwrap() = Some(name);
     }
 
-    /// Obtém a articulação atual.
+    /// Obt�m a articula��o atual.
     pub fn get_articulation(&self) -> Option<String> {
         self.current_articulation.lock().unwrap().clone()
     }
@@ -587,7 +680,7 @@ pub unsafe extern "C" fn GetPluginFactory() -> *mut c_void {
     Box::into_raw(factory) as *mut c_void
 }
 
-/// Versão do plugin VST3
+/// Vers�o do plugin VST3
 #[no_mangle]
 pub unsafe extern "C" fn GetPluginFactoryVersion() -> u32 {
     1
@@ -603,15 +696,15 @@ pub unsafe extern "C" fn GetPluginFactoryIdentifier() -> *const u8 {
 // Audio buffer processing - chamado pelo host VST3
 // ============================================================================
 
-/// Instância global do plugin.
-/// Em produção completa, isso seria gerenciado pelo host via factory.
+/// Inst�ncia global do plugin.
+/// Em produ��o completa, isso seria gerenciado pelo host via factory.
 static mut PLUGIN_INSTANCE: Option<*mut PluginInstance> = None;
 static PLUGIN_INSTANCE_INIT: AtomicBool = AtomicBool::new(false);
 
-/// Processa um buffer de áudio (chamado pelo host via IAudioProcessor::process).
-/// buffer: ponteiro para array de canais (cada canal é um slice de f32)
-/// num_channels: número de canais
-/// num_samples: número de samples por canal
+/// Processa um buffer de �udio (chamado pelo host via IAudioProcessor::process).
+/// buffer: ponteiro para array de canais (cada canal � um slice de f32)
+/// num_channels: n�mero de canais
+/// num_samples: n�mero de samples por canal
 #[no_mangle]
 pub unsafe extern "C" fn nexus_process(
     plugin_instance: *mut c_void,
@@ -627,7 +720,7 @@ pub unsafe extern "C" fn nexus_process(
         let instance = &mut *(plugin_instance as *mut PluginInstance);
 
         if !instance.is_active.load(Ordering::Relaxed) {
-            // Plugin desativado: preencher com silêncio
+            // Plugin desativado: preencher com sil�ncio
             for ch in 0..num_channels {
                 let channel_buf =
                     std::slice::from_raw_parts_mut(*buffer.add(ch as usize), num_samples as usize);
@@ -638,7 +731,7 @@ pub unsafe extern "C" fn nexus_process(
             return;
         }
 
-        // Processar estéreo: canal 0 = esquerdo, canal 1 = direito
+        // Processar est�reo: canal 0 = esquerdo, canal 1 = direito
         if num_channels >= 2 {
             let left = std::slice::from_raw_parts_mut(*buffer, num_samples as usize);
             let right = std::slice::from_raw_parts_mut(*buffer.add(1), num_samples as usize);
@@ -651,7 +744,7 @@ pub unsafe extern "C" fn nexus_process(
     }
 }
 
-/// Define um parâmetro do plugin (chamado pelo host via IEditController).
+/// Define um par�metro do plugin (chamado pelo host via IEditController).
 /// Lock-free via AtomicF32.
 #[no_mangle]
 pub unsafe extern "C" fn nexus_set_parameter(
@@ -668,7 +761,7 @@ pub unsafe extern "C" fn nexus_set_parameter(
     }
 }
 
-/// Obtém um parâmetro do plugin
+/// Obt�m um par�metro do plugin
 #[no_mangle]
 pub unsafe extern "C" fn nexus_get_parameter(plugin_instance: *mut c_void, param_id: u32) -> f64 {
     if plugin_instance.is_null() {
@@ -680,7 +773,7 @@ pub unsafe extern "C" fn nexus_get_parameter(plugin_instance: *mut c_void, param
     }
 }
 
-/// Define a articulação atual do plugin
+/// Define a articula��o atual do plugin
 #[no_mangle]
 pub unsafe extern "C" fn nexus_set_articulation(
     plugin_instance: *mut c_void,
@@ -701,7 +794,7 @@ pub unsafe extern "C" fn nexus_set_articulation(
     }
 }
 
-/// Obtém a articulação atual do plugin
+/// Obt�m a articula��o atual do plugin
 #[no_mangle]
 pub unsafe extern "C" fn nexus_get_articulation(
     plugin_instance: *mut c_void,
@@ -728,7 +821,7 @@ pub unsafe extern "C" fn nexus_get_articulation(
     }
 }
 
-/// Cria uma nova instância do plugin
+/// Cria uma nova inst�ncia do plugin
 #[no_mangle]
 pub unsafe extern "C" fn nexus_create_instance() -> *mut c_void {
     unsafe {
@@ -737,7 +830,7 @@ pub unsafe extern "C" fn nexus_create_instance() -> *mut c_void {
     }
 }
 
-/// Destroi uma instância do plugin
+/// Destroi uma inst�ncia do plugin
 #[no_mangle]
 pub unsafe extern "C" fn nexus_destroy_instance(plugin_instance: *mut c_void) {
     if !plugin_instance.is_null() {
@@ -922,7 +1015,7 @@ mod tests {
         let mut left = [0.5f32; 512];
         let mut right = [0.5f32; 512];
         instance.process_stereo(&mut left, &mut right);
-        // Com volume 1.0 e sem instrumento, buffers devem ser silêncio (0.0)
+        // Com volume 1.0 e sem instrumento, buffers devem ser sil�ncio (0.0)
         assert!(left.iter().all(|s| *s == 0.0));
         assert!(right.iter().all(|s| *s == 0.0));
     }
@@ -959,8 +1052,8 @@ mod tests {
         let handle = instance.load_instrument(path).unwrap();
         let _ = handle.wait();
 
-        instance.set_parameter(0, 1.0); // volume máximo
-        instance.set_parameter(1, -1.0); // pan totalmente à esquerda
+        instance.set_parameter(0, 1.0); // volume m�ximo
+        instance.set_parameter(1, -1.0); // pan totalmente � esquerda
 
         // Tocar uma nota
         instance.note_on(60, 100, 0);
@@ -969,15 +1062,15 @@ mod tests {
         let mut right = [0.0f32; 100];
         instance.process_stereo(&mut left, &mut right);
 
-        // Com pan totalmente à esquerda, o canal direito deve ser silêncio
-        // (ou muito próximo) e o canal esquerdo deve ter áudio
+        // Com pan totalmente � esquerda, o canal direito deve ser sil�ncio
+        // (ou muito pr�ximo) e o canal esquerdo deve ter �udio
         assert!(
             left.iter().any(|s| *s != 0.0),
-            "Canal esquerdo deve ter áudio com pan à esquerda"
+            "Canal esquerdo deve ter �udio com pan � esquerda"
         );
         assert!(
             right.iter().all(|s| *s == 0.0),
-            "Canal direito deve ser silêncio com pan totalmente à esquerda"
+            "Canal direito deve ser sil�ncio com pan totalmente � esquerda"
         );
     }
 
@@ -1086,7 +1179,7 @@ mod tests {
 
         // Note Off
         instance.midi_event(0x80, 60, 64);
-        // Com sustain desativado, voz é liberada (pode estar em release)
+        // Com sustain desativado, voz � liberada (pode estar em release)
         assert!(instance.sample_engine.active_voices() <= 1);
 
         // Ativar sustain via CC 64
@@ -1104,7 +1197,7 @@ mod tests {
         let handle = instance.load_instrument(path).unwrap();
         let _ = handle.wait();
 
-        // Tocar múltiplas notas
+        // Tocar m�ltiplas notas
         instance.midi_event(0x90, 60, 100);
         instance.midi_event(0x90, 64, 100);
         instance.midi_event(0x90, 67, 100);
@@ -1120,7 +1213,7 @@ mod tests {
         let mut instance = PluginInstance::new(44100, 512);
         instance.set_sample_rate(48000.0);
         instance.set_block_size(256);
-        // Não deve panic
+        // N�o deve panic
         assert!(true);
     }
 
@@ -1173,3 +1266,4 @@ mod tests {
         std::fs::write(path, &wav).unwrap();
     }
 }
+
