@@ -196,7 +196,7 @@ impl ParameterPanel {
             return;
         }
 
-        let groups: [( &str, Vec<usize> ); 3] = [
+        let groups: [(&str, Vec<usize>); 3] = [
             ("Performance", self.indices_of(&[
                 ParameterKind::Volume,
                 ParameterKind::Pan,
