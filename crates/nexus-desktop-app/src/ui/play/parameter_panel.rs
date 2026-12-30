@@ -175,7 +175,12 @@ impl ParameterPanel {
         self.show_numeric_input = !self.show_numeric_input;
     }
 
-    /// Render the parameter panel.
+    /// Render the parameter blocks side by side.
+    ///
+    /// Only blocks that actually have parameters are shown:
+    /// "Performance" (playback), "Envelope" (ADSR, se houver) and
+    /// "MIDI CC" (mapeamentos CC, se houver). Changes are sent as MIDI CC
+    /// to the instrument engine.
     pub fn show(
         &mut self,
         ui: &mut Ui,
@@ -183,81 +188,95 @@ impl ParameterPanel {
         engine: &InstrumentEngine,
         instrument_id: InstrumentId,
     ) {
-        ui.heading(
-            egui::RichText::new("Parameters")
-                .strong()
-                .color(theme.text_primary),
-        );
-        ui.separator();
+        if self.parameters.is_empty() {
+            ui.label(
+                egui::RichText::new("Este instrumento não expõe parâmetros")
+                    .color(theme.text_secondary),
+            );
+            return;
+        }
 
-        egui::Grid::new("parameter_grid")
-            .num_columns(3)
-            .spacing([20.0, 6.0])
-            .show(ui, |ui| {
-                for i in 0..self.parameters.len() {
-                    let param = &self.parameters[i];
-                    let kind = param.kind;
+        let groups: [( &str, Vec<usize> ); 3] = [
+            ("Performance", self.indices_of(&[
+                ParameterKind::Volume,
+                ParameterKind::Pan,
+                ParameterKind::Transpose,
+                ParameterKind::Tune,
+                ParameterKind::Polyphony,
+            ])),
+            (
+                "Envelope",
+                self.indices_of(&[
+                    ParameterKind::Attack,
+                    ParameterKind::Decay,
+                    ParameterKind::Sustain,
+                    ParameterKind::Release,
+                ]),
+            ),
+            ("MIDI CC", self.indices_of_kind_cc()),
+        ];
 
-                    ui.label(egui::RichText::new(&param.name).color(theme.text_primary));
-
-                    // Slider for value
-                    let mut value = param.value;
-                    let response = ui.add(
-                        egui::Slider::new(&mut value, param.min..=param.max).show_value(false),
-                    );
-                    if response.changed() {
-                        self.parameters[i].value = value;
-                        if let ParameterKind::Cc(cc_num) = kind {
-                            let _ = engine.process_cc(instrument_id, cc_num, (value * 127.0) as u8);
-                        }
-                    }
-
-                    // Value display
-                    ui.label(
-                        egui::RichText::new(format!("{:.2}", self.parameters[i].value))
-                            .color(theme.text_secondary),
-                    );
-                    ui.end_row();
+        ui.horizontal_wrapped(|ui| {
+            for (title, indices) in groups {
+                if indices.is_empty() {
+                    continue; // só os blocos que têm parâmetros
                 }
-            });
-
-        ui.add_space(8.0);
-        ui.horizontal(|ui| {
-            if ui
-                .button(if self.show_numeric_input {
-                    "Ocultar entrada numérica"
-                } else {
-                    "Entrada numérica"
-                })
-                .clicked()
-            {
-                self.show_numeric_input = !self.show_numeric_input;
+                egui::Frame::none()
+                    .fill(theme.bg_panel)
+                    .stroke(egui::Stroke::new(1.0_f32, theme.border))
+                    .rounding(8.0)
+                    .inner_margin(egui::Margin::same(8.0))
+                    .show(ui, |ui| {
+                        ui.set_min_width(280.0);
+                        ui.label(
+                            egui::RichText::new(title)
+                                .strong()
+                                .size(13.0)
+                                .color(theme.text_secondary),
+                        );
+                        ui.add_space(8.0);
+                        ui.horizontal_wrapped(|ui| {
+                            for &i in &indices {
+                                let kind = self.parameters[i].kind;
+                                let changed = self.parameters[i].knob.show(ui, theme);
+                                if changed {
+                                    let value = self.parameters[i].knob.value;
+                                    self.parameters[i].value = value;
+                                    if let ParameterKind::Cc(cc_num) = kind {
+                                        let (min, max) =
+                                            (self.parameters[i].min, self.parameters[i].max);
+                                        let span = (max - min).max(0.0001);
+                                        let t = ((value - min) / span).clamp(0.0, 1.0);
+                                        let _ =
+                                            engine.process_cc(instrument_id, cc_num, (t * 127.0) as u8);
+                                    }
+                                }
+                            }
+                        });
+                    });
+                ui.add_space(8.0);
             }
         });
+    }
 
-        if self.show_numeric_input {
-            ui.add_space(4.0);
-            for param in &self.parameters {
-                ui.horizontal(|ui| {
-                    ui.label(
-                        egui::RichText::new(&param.name)
-                            .color(theme.text_secondary)
-                            .small(),
-                    );
-                    let mut value = param.value;
-                    let response = ui.add(
-                        egui::DragValue::new(&mut value)
-                            .speed(0.01)
-                            .clamp_range(param.min..=param.max),
-                    );
-                    if response.changed() {
-                        // Note: numeric input changes are local only;
-                        // CC sending is handled via slider interaction
-                        let _ = value;
-                    }
-                });
-            }
-        }
+    /// Indices of parameters matching any of `kinds`.
+    fn indices_of(&self, kinds: &[ParameterKind]) -> Vec<usize> {
+        self.parameters
+            .iter()
+            .enumerate()
+            .filter(|(_, p)| kinds.contains(&p.kind))
+            .map(|(i, _)| i)
+            .collect()
+    }
+
+    /// Indices of CC-mapped parameters.
+    fn indices_of_kind_cc(&self) -> Vec<usize> {
+        self.parameters
+            .iter()
+            .enumerate()
+            .filter(|(_, p)| matches!(p.kind, ParameterKind::Cc(_)))
+            .map(|(i, _)| i)
+            .collect()
     }
 }
 
