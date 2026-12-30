@@ -18,10 +18,10 @@ pub type Tresult = i32;
 
 pub const kResultTrue: Tresult = 1;
 pub const kResultFalse: Tresult = 0;
-pub const kNotImplemented: Tresult = 0x80000001;
-pub const kInvalidArgument: Tresult = 0x80000003;
-pub const kNoInterface: Tresult = 0x80000004;
-pub const kOutOfMemory: Tresult = 0x80000005;
+pub const kNotImplemented: Tresult = -2147483647;
+pub const kInvalidArgument: Tresult = -2147483645;
+pub const kNoInterface: Tresult = -2147483644;
+pub const kOutOfMemory: Tresult = -2147483643;
 pub const kResultOk: Tresult = kResultTrue;
 
 /// VST3 boolean (tribool).
@@ -49,9 +49,9 @@ pub struct ParamInfo {
     pub default_normalized_value: f64,
     pub unit_id: u32,
     pub flags: u32,
-    pub title: [u16; 64],   // UTF-16
+    pub title: [u16; 64],       // UTF-16
     pub short_title: [u16; 16], // UTF-16
-    pub units: [u16; 16],   // UTF-16
+    pub units: [u16; 16],       // UTF-16
 }
 
 /// FUnknown base interface vtable (COM-style).
@@ -102,8 +102,10 @@ pub struct IAudioProcessorVtbl {
     pub getNumParameters: unsafe extern "C" fn(*mut c_void) -> i32,
     pub getParameterInfo: unsafe extern "C" fn(*mut c_void, i32, *mut ParamInfo) -> Tresult,
     pub getParameterByName: unsafe extern "C" fn(*mut c_void, *const u16, *mut i32) -> Tresult,
-    pub getParamStringByValue: unsafe extern "C" fn(*mut c_void, i32, f64, *mut u16, u32) -> Tresult,
-    pub getParamValueByString: unsafe extern "C" fn(*mut c_void, i32, *const u16, *mut f64) -> Tresult,
+    pub getParamStringByValue:
+        unsafe extern "C" fn(*mut c_void, i32, f64, *mut u16, u32) -> Tresult,
+    pub getParamValueByString:
+        unsafe extern "C" fn(*mut c_void, i32, *const u16, *mut f64) -> Tresult,
     pub setParameterNormalized: unsafe extern "C" fn(*mut c_void, i32, f64) -> Tresult,
     pub getParameterNormalized: unsafe extern "C" fn(*mut c_void, i32) -> f64,
 }
@@ -123,13 +125,16 @@ pub struct IEditControllerVtbl {
     pub plugin_base: *const IPluginBaseVtbl,
     pub getParameterCount: unsafe extern "C" fn(*mut c_void) -> i32,
     pub getParameterInfo: unsafe extern "C" fn(*mut c_void, i32, *mut ParamInfo) -> Tresult,
-    pub getParamStringByValue: unsafe extern "C" fn(*mut c_void, i32, f64, *mut u16, u32) -> Tresult,
-    pub getParamValueByString: unsafe extern "C" fn(*mut c_void, i32, *const u16, *mut f64) -> Tresult,
+    pub getParamStringByValue:
+        unsafe extern "C" fn(*mut c_void, i32, f64, *mut u16, u32) -> Tresult,
+    pub getParamValueByString:
+        unsafe extern "C" fn(*mut c_void, i32, *const u16, *mut f64) -> Tresult,
     pub setParamNormalized: unsafe extern "C" fn(*mut c_void, i32, f64) -> Tresult,
     pub getParamNormalized: unsafe extern "C" fn(*mut c_void, i32) -> f64,
     pub setComponentState: unsafe extern "C" fn(*mut c_void, *mut c_void) -> Tresult,
     pub getComponentState: unsafe extern "C" fn(*mut c_void, *mut c_void) -> Tresult,
-    pub setParamStringByValue: unsafe extern "C" fn(*mut c_void, i32, f64, *mut u16, u32) -> Tresult,
+    pub setParamStringByValue:
+        unsafe extern "C" fn(*mut c_void, i32, f64, *mut u16, u32) -> Tresult,
 }
 
 unsafe impl Sync for IEditControllerVtbl {}
@@ -147,12 +152,8 @@ pub struct IPluginFactoryVtbl {
     pub unknown: *const FUnknownVtbl,
     pub countClasses: unsafe extern "C" fn(*mut c_void) -> i32,
     pub getClassInfo: unsafe extern "C" fn(*mut c_void, i32, *mut PClassInfo) -> Tresult,
-    pub createInstance: unsafe extern "C" fn(
-        *mut c_void,
-        *const FUID,
-        *const FUID,
-        *mut *mut c_void,
-    ) -> Tresult,
+    pub createInstance:
+        unsafe extern "C" fn(*mut c_void, *const FUID, *const FUID, *mut *mut c_void) -> Tresult,
 }
 
 unsafe impl Sync for IPluginFactoryVtbl {}
@@ -183,15 +184,3 @@ pub const CATEGORY_INSTRUMENT: FUID = *b"VST3Instrument\0\0";
 // ============================================================================
 // VST3 Entry Points
 // ============================================================================
-
-/// Plugin factory version.
-#[no_mangle]
-pub unsafe extern "C" fn GetPluginFactoryVersion() -> u32 {
-    1
-}
-
-/// Plugin factory identifier.
-#[no_mangle]
-pub unsafe extern "C" fn GetPluginFactoryIdentifier() -> *const u8 {
-    b"com.nexus-sampler.vst3\0".as_ptr()
-}
