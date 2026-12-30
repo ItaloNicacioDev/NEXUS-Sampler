@@ -11,6 +11,11 @@
 
 #![warn(missing_docs)]
 
+mod vst3_ffi;
+mod vst3_plugin;
+
+use crate::vst3_ffi::{GetPluginFactory as _, PLUGIN_NAME, PLUGIN_VENDOR, PLUGIN_VERSION};
+use crate::vst3_plugin::{NexusController, NexusProcessor};
 use nexus_audio_engine::AudioEngineConfig;
 use nexus_core::{cc, CoreError, CoreResult, MidiMessage, Sample};
 use nexus_sample_engine::{AudioCommand, LoadHandle, MemoryBudget, SampleEngine};
@@ -568,14 +573,13 @@ impl Drop for PluginInstance {
 // VST3 Exported Functions (C ABI)
 // ============================================================================
 
-/// Entry point do VST3 - retorna a fábrica de plugins.
-/// O host VST3 chama esta função para carregar o plugin.
+/// Entry point: returns the plugin factory.
+/// This is the primary function VST3 hosts call to load the plugin.
+/// Returns a real IPluginFactory* (not a dummy).
 #[no_mangle]
 pub unsafe extern "C" fn GetPluginFactory() -> *mut c_void {
-    unsafe {
-        let factory = Box::new(());
-        Box::into_raw(factory) as *mut c_void
-    }
+    let factory = Box::new(vst3_plugin::PluginFactory::new());
+    Box::into_raw(factory) as *mut c_void
 }
 
 /// Versão do plugin VST3
