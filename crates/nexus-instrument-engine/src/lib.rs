@@ -99,7 +99,7 @@ pub struct InstrumentHandle {
 }
 
 /// Unique identifier for an instrument in the registry.
-#[derive(Debug, Clone, Copy, PartialEq, Eq, Hash, Serialize, Deserialize)]
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Hash, Serialize, Deserialize, Default)]
 pub struct InstrumentId(pub u64);
 
 impl InstrumentId {
