@@ -1,7 +1,8 @@
 //! Instrument view for the PLAY tab.
 //!
-//! Displays loaded instrument metadata: name, author, vendor, category,
-//! load state, and basic voice indicators.
+//! Displays loaded instrument metadata with clear visual hierarchy:
+//! name, creator, library, format, load state, articulation, and
+//! instrument statistics.
 
 use crate::ui::theme::Theme;
 use egui::Ui;
@@ -12,6 +13,7 @@ use nexus_instrument_engine::InstrumentLoadState;
 pub struct InstrumentView {
     pub definition: Option<InstrumentDefinition>,
     pub load_state: InstrumentLoadState,
+    pub current_articulation: Option<String>,
 }
 
 impl Default for InstrumentView {
@@ -25,6 +27,7 @@ impl InstrumentView {
         Self {
             definition: None,
             load_state: InstrumentLoadState::Pending,
+            current_articulation: None,
         }
     }
 
@@ -42,63 +45,113 @@ impl InstrumentView {
         }
     }
 
+    /// Set the currently active articulation.
+    pub fn set_current_articulation(&mut self, name: Option<String>) {
+        self.current_articulation = name;
+    }
+
     /// Clear the instrument.
     pub fn clear(&mut self) {
         self.definition = None;
         self.load_state = InstrumentLoadState::Pending;
+        self.current_articulation = None;
     }
 
     /// Render the instrument view.
     pub fn show(&mut self, ui: &mut Ui, theme: &Theme) {
-        ui.heading(egui::RichText::new("Instrument").color(theme.text_primary));
+        ui.heading(egui::RichText::new("Instrument").strong().color(theme.text_primary));
         ui.separator();
 
         match self.load_state {
             InstrumentLoadState::Pending => {
-                ui.label(egui::RichText::new("Loading...").color(theme.text_secondary));
+                ui.add_space(8.0);
+                ui.label(
+                    egui::RichText::new("Carregando instrumento…")
+                        .color(theme.text_secondary),
+                );
+                ui.add_space(8.0);
             }
             InstrumentLoadState::Loaded => {
                 if let Some(ref def) = self.definition {
+                    // Instrument name — primary element
                     ui.label(
                         egui::RichText::new(&def.name)
                             .strong()
+                            .size(18.0)
                             .color(theme.text_primary),
                     );
+
+                    // Creator and library on the same line
+                    let mut creator_line = String::new();
                     if let Some(author) = &def.author {
-                        ui.label(
-                            egui::RichText::new(format!("By: {}", author))
-                                .color(theme.text_secondary),
-                        );
+                        creator_line.push_str(&format!("Criador: {}", author));
                     }
                     if let Some(vendor) = &def.vendor {
+                        if !creator_line.is_empty() {
+                            creator_line.push_str("  •  ");
+                        }
+                        creator_line.push_str(&format!("Biblioteca: {}", vendor));
+                    }
+                    if !creator_line.is_empty() {
                         ui.label(
-                            egui::RichText::new(format!("Library: {}", vendor))
-                                .color(theme.text_secondary),
+                            egui::RichText::new(creator_line)
+                                .color(theme.text_secondary)
+                                .small(),
                         );
                     }
+
+                    // Format and category
+                    let mut info_line = String::new();
                     if let Some(category) = &def.category {
+                        info_line.push_str(&format!("Categoria: {}", category));
+                    }
+                    if !info_line.is_empty() {
                         ui.label(
-                            egui::RichText::new(format!("Category: {}", category))
-                                .color(theme.text_secondary),
+                            egui::RichText::new(info_line)
+                                .color(theme.text_secondary)
+                                .small(),
                         );
                     }
-                    ui.label(
-                        egui::RichText::new(format!("Zones: {}", def.zones.len()))
-                            .color(theme.text_secondary),
-                    );
-                    ui.label(
-                        egui::RichText::new(format!("Articulations: {}", def.articulations.len()))
-                            .color(theme.text_secondary),
-                    );
-                    ui.label(
-                        egui::RichText::new(format!("Keyswitches: {}", def.keyswitches.len()))
-                            .color(theme.text_secondary),
-                    );
-                    ui.colored_label(theme.success, "● Loaded");
+
+                    // Stats
+                    ui.add_space(4.0);
+                    egui::Grid::new("instrument_stats_grid")
+                        .num_columns(3)
+                        .spacing([16.0, 4.0])
+                        .show(ui, |ui| {
+                            ui.label(
+                                egui::RichText::new(format!("Zonas: {}", def.zones.len()))
+                                    .color(theme.text_secondary),
+                            );
+                            ui.label(
+                                egui::RichText::new(format!("Articulações: {}", def.articulations.len()))
+                                    .color(theme.text_secondary),
+                            );
+                            ui.label(
+                                egui::RichText::new(format!("Keyswitches: {}", def.keyswitches.len()))
+                                    .color(theme.text_secondary),
+                            );
+                            ui.end_row();
+                        });
+
+                    // Load state + articulation
+                    ui.add_space(4.0);
+                    ui.horizontal(|ui| {
+                        ui.colored_label(theme.success, "● Carregado");
+                        if let Some(ref articulation) = self.current_articulation {
+                            ui.separator();
+                            ui.label(
+                                egui::RichText::new(format!("Articulação: {}", articulation))
+                                    .color(theme.accent),
+                            );
+                        }
+                    });
                 }
             }
             InstrumentLoadState::Failed => {
-                ui.colored_label(theme.error, "● Load failed");
+                ui.add_space(8.0);
+                ui.colored_label(theme.error, "● Falha ao carregar instrumento");
+                ui.add_space(8.0);
             }
         }
     }
@@ -114,6 +167,7 @@ mod tests {
         let view = InstrumentView::new();
         assert!(view.definition.is_none());
         assert_eq!(view.load_state, InstrumentLoadState::Pending);
+        assert_eq!(view.current_articulation, None);
     }
 
     #[test]
@@ -178,5 +232,14 @@ mod tests {
         view.set_load_state(InstrumentLoadState::Failed);
         assert!(view.definition.is_none());
         assert_eq!(view.load_state, InstrumentLoadState::Failed);
+    }
+
+    #[test]
+    fn instrument_view_current_articulation() {
+        let mut view = InstrumentView::new();
+        view.set_current_articulation(Some("Staccato".to_string()));
+        assert_eq!(view.current_articulation, Some("Staccato".to_string()));
+        view.set_current_articulation(None);
+        assert_eq!(view.current_articulation, None);
     }
 }
