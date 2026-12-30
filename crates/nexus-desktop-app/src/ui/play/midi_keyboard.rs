@@ -3,10 +3,12 @@
 //! A colored piano keyboard integrated with `nexus-instrument-engine`.
 //! Keys are colored per category: gray (out of range), main (playable),
 //! red (keyswitch), blue (special), yellow (selection), green (activity).
+//!
+//! Features octave labels, black key overlay, and a color legend.
 
 use crate::ui::play::key_color_mapper::{KeyColorCategory, KeyColorMapper};
 use crate::ui::play::midi_key::{KeyState, MidiKey};
-use crate::ui::theme::Theme;
+use crate::ui::theme::{ControlDims, Theme};
 use egui::Ui;
 use nexus_core::NoteNumber;
 use nexus_instrument_engine::InstrumentEngine;
@@ -19,10 +21,7 @@ pub struct MidiKeyboard {
     pub note_range: (NoteNumber, NoteNumber),
     pub pressed_notes: Vec<NoteNumber>,
     pub key_color_mapper: KeyColorMapper,
-    pub key_width: f32,
-    pub key_height: f32,
-    pub black_key_width: f32,
-    pub black_key_height: f32,
+    pub dims: ControlDims,
 }
 
 impl Default for MidiKeyboard {
@@ -38,10 +37,7 @@ impl MidiKeyboard {
             note_range: (0, 127),
             pressed_notes: Vec::new(),
             key_color_mapper: KeyColorMapper::new(),
-            key_width: 24.0,
-            key_height: 120.0,
-            black_key_width: 16.0,
-            black_key_height: 80.0,
+            dims: ControlDims::default(),
         }
     }
 
@@ -100,6 +96,15 @@ impl MidiKeyboard {
         self.pressed_notes.clear();
     }
 
+    /// Get the octave label for a note (e.g., "C4").
+    fn octave_label(note: NoteNumber) -> String {
+        let names = [
+            "C", "C#", "D", "D#", "E", "F", "F#", "G", "G#", "A", "A#", "B",
+        ];
+        let octave = (note as i32 / 12) - 1;
+        format!("{}{}", names[note as usize % 12], octave)
+    }
+
     /// Render the keyboard.
     pub fn show(
         &mut self,
@@ -112,52 +117,154 @@ impl MidiKeyboard {
         let _ = instrument_id;
         let mut clicked_notes = Vec::new();
 
-        // White keys row
-        let mut white_keys: Vec<&mut MidiKey> =
-            self.keys.iter_mut().filter(|k| !k.is_black_key).collect();
+        let key_w = self.dims.keyboard_key_width;
+        let key_h = self.dims.keyboard_key_height;
+        let black_w = self.dims.keyboard_black_key_width;
+        let black_h = self.dims.keyboard_black_key_height;
 
-        let total_width = white_keys.len() as f32 * self.key_width;
+        // Calculate layout
+        let white_keys: Vec<&MidiKey> = self.keys.iter().filter(|k| !k.is_black_key).collect();
+
+        let total_width = white_keys.len() as f32 * key_w;
         let available_width = ui.available_width().max(total_width);
         let scale = (available_width / total_width).min(1.0);
-        let scaled_width = self.key_width * scale;
-        let scaled_height = self.key_height * scale;
+        let scaled_w = key_w * scale;
+        let scaled_h = key_h * scale;
+        let scaled_black_w = black_w * scale;
+        let scaled_black_h = black_h * scale;
 
+        // White keys row
         egui::Frame::none().fill(theme.bg_panel).show(ui, |ui| {
-            // White keys
-            for key in white_keys.iter_mut() {
+            let mut x_offset = 0.0;
+            for key in white_keys.iter() {
                 let rect = egui::Rect::from_min_size(
-                    ui.cursor().min,
-                    egui::Vec2::new(scaled_width, scaled_height),
+                    ui.cursor().min + egui::Vec2::new(x_offset, 0.0),
+                    egui::Vec2::new(scaled_w, scaled_h),
                 );
                 let response = ui.allocate_rect(rect, egui::Sense::click());
 
                 let color = if key.state == KeyState::Pressed {
-                    theme.key_selected
+                    theme.key_pressed
                 } else {
-                    KeyColorMapper::color_for_category(key.category, theme)
+                    Self::category_color(key.category, theme)
                 };
                 ui.painter().rect_filled(rect, 2.0, color);
                 ui.painter()
                     .rect_stroke(rect, 2.0, egui::Stroke::new(1.0, theme.border));
 
-                // Note label
+                // Note number label (small, at bottom)
                 ui.painter().text(
-                    rect.center(),
-                    egui::Align2::CENTER_CENTER,
+                    rect.left_bottom() + egui::Vec2::new(4.0, -12.0),
+                    egui::Align2::LEFT_BOTTOM,
                     key.note.to_string(),
-                    egui::FontId::default(),
+                    egui::FontId::proportional(9.0),
                     egui::Color32::from_rgb(100, 100, 110),
                 );
+
+                // Octave label on C notes
+                if key.note % 12 == 0 {
+                    ui.painter().text(
+                        rect.center_top() + egui::Vec2::new(0.0, 2.0),
+                        egui::Align2::CENTER_TOP,
+                        Self::octave_label(key.note),
+                        egui::FontId::proportional(9.0),
+                        egui::Color32::from_rgb(120, 120, 130),
+                    );
+                }
 
                 if response.clicked() {
                     clicked_notes.push((key.note, true));
                 }
 
+                x_offset += scaled_w;
                 ui.advance_cursor_after_rect(response.rect);
             }
         });
 
+        // Black keys overlay
+        egui::Frame::none()
+            .fill(egui::Color32::TRANSPARENT)
+            .show(ui, |ui| {
+                ui.add_space(-scaled_h); // Move up to overlay white keys
+                let mut x_offset = 0.0;
+                let mut white_index = 0;
+                for key in &self.keys {
+                    if key.is_black_key {
+                        // Position black key between white keys
+                        let black_x = x_offset + scaled_w - scaled_black_w / 2.0;
+                        let rect = egui::Rect::from_min_size(
+                            ui.cursor().min + egui::Vec2::new(black_x, 0.0),
+                            egui::Vec2::new(scaled_black_w, scaled_black_h),
+                        );
+                        let response = ui.allocate_rect(rect, egui::Sense::click());
+
+                        let color = if key.state == KeyState::Pressed {
+                            theme.key_pressed
+                        } else {
+                            Self::category_color(key.category, theme)
+                        };
+                        ui.painter().rect_filled(rect, 2.0, color);
+                        ui.painter()
+                            .rect_stroke(rect, 2.0, egui::Stroke::new(1.0, theme.border));
+
+                        if response.clicked() {
+                            clicked_notes.push((key.note, true));
+                        }
+
+                        ui.advance_cursor_after_rect(response.rect);
+                    } else {
+                        x_offset += scaled_w;
+                        white_index += 1;
+                        ui.add_space(scaled_w);
+                    }
+                }
+            });
+
+        // Color legend
+        ui.add_space(8.0);
+        ui.horizontal(|ui| {
+            ui.label(
+                egui::RichText::new("Legenda:")
+                    .color(theme.text_secondary)
+                    .small(),
+            );
+            for (label, category) in [
+                ("Toque", KeyColorCategory::Playable),
+                ("Keyswitch", KeyColorCategory::Keyswitch),
+                ("Especial", KeyColorCategory::Special),
+                ("Seleção", KeyColorCategory::Selected),
+                ("Atividade", KeyColorCategory::Activity),
+                ("Fora de alcance", KeyColorCategory::OutOfRange),
+            ] {
+                ui.add_space(8.0);
+                let color = Self::category_color(category, theme);
+                ui.painter().rect_filled(
+                    egui::Rect::from_min_size(ui.cursor().min, egui::Vec2::splat(10.0)),
+                    2.0,
+                    color,
+                );
+                ui.add_space(4.0);
+                ui.label(
+                    egui::RichText::new(label)
+                        .color(theme.text_secondary)
+                        .small(),
+                );
+            }
+        });
+
         clicked_notes
+    }
+
+    /// Get color for a key category.
+    fn category_color(category: KeyColorCategory, theme: &Theme) -> egui::Color32 {
+        match category {
+            KeyColorCategory::OutOfRange => theme.key_out_of_range,
+            KeyColorCategory::Playable => theme.key_white,
+            KeyColorCategory::Keyswitch => theme.key_keyswitch,
+            KeyColorCategory::Special => theme.key_special,
+            KeyColorCategory::Selected => theme.key_selected,
+            KeyColorCategory::Activity => theme.key_activity,
+        }
     }
 
     /// Get the note range.
@@ -200,9 +307,7 @@ mod tests {
         kb.from_instrument(&zones, &keyswitch_notes, (0, 127));
 
         assert_eq!(kb.keys.len(), 128);
-        // C4 (60) should be playable
         assert_eq!(kb.keys[60].category, KeyColorCategory::Playable);
-        // C-2 (0) should be keyswitch
         assert_eq!(kb.keys[0].category, KeyColorCategory::Keyswitch);
     }
 
@@ -212,10 +317,10 @@ mod tests {
         kb.from_instrument(&[], &[], (0, 127));
         kb.note_on(60);
         assert!(kb.pressed_notes.contains(&60));
-        assert!(kb.keys[60].state == KeyState::Pressed);
+        assert_eq!(kb.keys[60].state, KeyState::Pressed);
         kb.note_off(60);
         assert!(!kb.pressed_notes.contains(&60));
-        assert!(kb.keys[60].state == KeyState::Released);
+        assert_eq!(kb.keys[60].state, KeyState::Released);
     }
 
     #[test]
@@ -229,5 +334,12 @@ mod tests {
         for key in &kb.keys {
             assert_eq!(key.state, KeyState::Released);
         }
+    }
+
+    #[test]
+    fn octave_label_test() {
+        assert_eq!(MidiKeyboard::octave_label(60), "C4");
+        assert_eq!(MidiKeyboard::octave_label(0), "C-1");
+        assert_eq!(MidiKeyboard::octave_label(12), "C0");
     }
 }
