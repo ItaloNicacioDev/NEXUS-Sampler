@@ -154,10 +154,10 @@ impl MidiKeyboard {
 
                 // Note number label (small, at bottom)
                 ui.painter().text(
-                    rect.left_bottom() + egui::Vec2::new(4.0, -12.0),
+                    rect.left_bottom() + egui::Vec2::new(4.0, -4.0),
                     egui::Align2::LEFT_BOTTOM,
                     key.note.to_string(),
-                    egui::FontId::proportional(9.0),
+                    egui::FontId::proportional(13.0),
                     egui::Color32::from_rgb(100, 100, 110),
                 );
 
@@ -167,7 +167,7 @@ impl MidiKeyboard {
                         rect.center_top() + egui::Vec2::new(0.0, 2.0),
                         egui::Align2::CENTER_TOP,
                         Self::octave_label(key.note),
-                        egui::FontId::proportional(9.0),
+                        egui::FontId::proportional(13.0),
                         egui::Color32::from_rgb(120, 120, 130),
                     );
                 }
