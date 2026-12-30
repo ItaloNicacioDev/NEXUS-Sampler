@@ -8,7 +8,6 @@ edition = "2021"
 
 [dependencies]
 nexus-core = { workspace = true }
-nexus-sample-engine = { workspace = true }
 nexus-format-readers = { workspace = true }
 nexus-kontakt-compat = { workspace = true }
 nexus-eastwest-compat = { workspace = true }
