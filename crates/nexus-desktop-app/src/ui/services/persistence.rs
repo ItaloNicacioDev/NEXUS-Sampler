@@ -110,6 +110,7 @@ impl PersistenceManager {
 #[cfg(test)]
 mod tests {
     use super::*;
+    use crate::ui::theme::ThemeVariant;
     use std::env;
 
     #[test]
@@ -151,7 +152,7 @@ mod tests {
         assert!(!pm.has_saved_state());
         let state = pm.load().unwrap();
         assert!(state.library_dirs.is_empty());
-        assert_eq!(state.theme_variant, "dark");
+        assert_eq!(state.theme_variant, ThemeVariant::Dark.label());
         assert_eq!(state.schema_version, SCHEMA_VERSION);
 
         let _ = std::fs::remove_dir_all(&temp_dir);
