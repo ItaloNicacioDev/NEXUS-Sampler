@@ -367,16 +367,16 @@ impl DesktopApp {
                     self.articulation_view
                         .show(ui, &self.theme, &self.loader.engine(), id);
                 } else {
-                    ui.label(
-                        egui::RichText::new("No instrument loaded")
-                            .color(self.theme.text_secondary),
-                    );
+                    // Drag-and-drop zone when no instrument loaded
+                    self.show_drop_zone(ui);
                 }
                 ui.separator();
 
                 if let Some(id) = first_id {
                     self.midi_keyboard
                         .show(ui, &self.theme, &self.loader.engine(), id);
+                } else {
+                    ui.add_space(200.0);
                 }
             });
 
@@ -468,6 +468,29 @@ impl DesktopApp {
             }
         }
     }
+
+    /// Drag-and-drop zone shown when no instrument is loaded.
+    fn show_drop_zone(&self, ui: &mut egui::Ui) {
+        egui::Frame::none()
+            .fill(self.theme.bg_panel)
+            .stroke(self.theme.border_stroke())
+            .inner_margin(32.0)
+            .show(ui, |ui| {
+                ui.vertical_centered(|ui| {
+                    ui.add_space(20.0);
+                    ui.label(
+                        egui::RichText::new("Arraste um arquivo de instrumento aqui")
+                            .color(self.theme.text_secondary),
+                    );
+                    ui.label(
+                        egui::RichText::new("WAV, AIFF, FLAC, SFZ, DS Preset, NKI, EWI, OPUS")
+                            .small()
+                            .color(self.theme.text_disabled),
+                    );
+                    ui.add_space(20.0);
+                });
+            });
+    }
 }
 
 impl Default for DesktopApp {
@@ -481,6 +504,36 @@ impl eframe::App for DesktopApp {
         // Poll async loader
         self.poll_loader();
 
+        // Apply theme to egui context
+        self.theme.apply_to_ctx(ctx);
+
+        // Handle drag-and-dropped files
+        let dropped_files: Vec<std::path::PathBuf> = ctx
+            .input(|i| i.raw.dropped_files.clone())
+            .into_iter()
+            .filter_map(|f| f.path)
+            .collect();
+        for path in dropped_files {
+            if self.loader.is_loading() {
+                self.notifications.warning("Já há um carregamento em andamento".to_string());
+                continue;
+            }
+            let ext = path.extension().and_then(|e| e.to_str()).unwrap_or("").to_lowercase();
+            let supported = matches!(
+                ext.as_str(),
+                "wav" | "aiff" | "aif" | "flac" | "sfz" | "dspreset" | "nki" | "nkm" | "ncw" | "nicnt" | "ewi" | "opus"
+            );
+            if supported {
+                self.load_instrument_async(path.clone());
+                self.notifications.info(format!("Carregando: {}", path.display()));
+            } else {
+                self.notifications.error(format!(
+                    "Formato não suportado: {}",
+                    path.display()
+                ));
+            }
+        }
+
         // Top menu bar with tabs
         egui::TopBottomPanel::top("top_panel").show(ctx, |ui| {
             ui.horizontal(|ui| {
@@ -491,6 +544,19 @@ impl eframe::App for DesktopApp {
                 let _ = tab_changed;
 
                 ui.with_layout(egui::Layout::right_to_left(egui::Align::Center), |ui| {
+                    // Theme toggle
+                    let theme_label = match self.theme.variant {
+                        crate::ui::theme::ThemeVariant::Dark => "☀️ Claro",
+                        crate::ui::theme::ThemeVariant::Light => "🌙 Escuro",
+                    };
+                    if ui.button(theme_label).clicked() {
+                        self.theme = match self.theme.variant {
+                            crate::ui::theme::ThemeVariant::Dark => Theme::light(),
+                            crate::ui::theme::ThemeVariant::Light => Theme::dark(),
+                        };
+                    }
+                    ui.separator();
+
                     if self.manage_dialog.open {
                         if ui.button("Fechar Gerenciador").clicked() {
                             self.manage_dialog.open = false;
