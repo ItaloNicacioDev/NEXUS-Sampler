@@ -10,13 +10,13 @@
 //! buffers, no disk I/O, no allocations during process().
 
 use crate::vst3_ffi::{
-    CLASS_ID_CONTROLLER, CLASS_ID_FACTORY, CLASS_ID_PROCESSOR, CATEGORY_INSTRUMENT,
-    FUnknownVtbl, IAudioProcessor, IAudioProcessorVtbl, IEditController,
+    kFalse, kInvalidArgument, kNoInterface, kNotImplemented, kResultFalse, kResultOk, kResultTrue,
+    kTrue, FUnknownVtbl, IAudioProcessor, IAudioProcessorVtbl, IEditController,
     IEditControllerVtbl, IPluginBase, IPluginBaseVtbl, IPluginFactory, IPluginFactoryVtbl,
-    PClassInfo, ParamInfo, Tribool, Tresult, kFalse, kInvalidArgument, kNoInterface,
-    kNotImplemented, kResultFalse, kResultOk, kResultTrue, kTrue,
+    PClassInfo, ParamInfo, Tresult, Tribool, CATEGORY_INSTRUMENT, CLASS_ID_CONTROLLER,
+    CLASS_ID_FACTORY, CLASS_ID_PROCESSOR,
 };
-use crate::{PLUGIN_NAME, PLUGIN_VENDOR, PLUGIN_VERSION, PluginInstance};
+use crate::{PluginInstance, PLUGIN_NAME, PLUGIN_VENDOR, PLUGIN_VERSION};
 use std::sync::atomic::{AtomicU32, Ordering};
 
 // ============================================================================
@@ -53,12 +53,17 @@ unsafe extern "C" fn proc_queryInterface(
 
 unsafe extern "C" fn proc_addRef(this: *mut std::ffi::c_void) -> u32 {
     let proc = unsafe { &mut *(this as *mut NexusProcessor) };
-    proc.ref_count.fetch_add(1, Ordering::Relaxed).wrapping_add(1)
+    proc.ref_count
+        .fetch_add(1, Ordering::Relaxed)
+        .wrapping_add(1)
 }
 
 unsafe extern "C" fn proc_release(this: *mut std::ffi::c_void) -> u32 {
     let proc = unsafe { &mut *(this as *mut NexusProcessor) };
-    let count = proc.ref_count.fetch_sub(1, Ordering::Relaxed).wrapping_sub(1);
+    let count = proc
+        .ref_count
+        .fetch_sub(1, Ordering::Relaxed)
+        .wrapping_sub(1);
     if count == 0 {
         unsafe {
             let _ = Box::from_raw(this as *mut NexusProcessor);
@@ -136,7 +141,10 @@ unsafe extern "C" fn proc_setActive(_this: *mut std::ffi::c_void, state: Tribool
     kResultOk
 }
 
-unsafe extern "C" fn proc_process(_this: *mut std::ffi::c_void, _data: *mut std::ffi::c_void) -> Tresult {
+unsafe extern "C" fn proc_process(
+    _this: *mut std::ffi::c_void,
+    _data: *mut std::ffi::c_void,
+) -> Tresult {
     // VST3 process data — in a full implementation, parse ProcessData struct
     // to get input/output buffers. For now, return ok.
     kResultOk
@@ -154,7 +162,10 @@ unsafe extern "C" fn proc_setBlockSize(_this: *mut std::ffi::c_void, size: i32) 
     kResultOk
 }
 
-unsafe extern "C" fn proc_canProcessSampleSize(_this: *mut std::ffi::c_void, _size: i32) -> Tresult {
+unsafe extern "C" fn proc_canProcessSampleSize(
+    _this: *mut std::ffi::c_void,
+    _size: i32,
+) -> Tresult {
     kResultTrue
 }
 
@@ -226,10 +237,7 @@ unsafe extern "C" fn proc_setParameterNormalized(
     kResultOk
 }
 
-unsafe extern "C" fn proc_getParameterNormalized(
-    _this: *mut std::ffi::c_void,
-    id: i32,
-) -> f64 {
+unsafe extern "C" fn proc_getParameterNormalized(_this: *mut std::ffi::c_void, id: i32) -> f64 {
     let proc = unsafe { &*(_this as *mut NexusProcessor) };
     proc.instance.get_parameter(id as u32) as f64
 }
@@ -285,12 +293,17 @@ unsafe extern "C" fn ctrl_queryInterface(
 
 unsafe extern "C" fn ctrl_addRef(this: *mut std::ffi::c_void) -> u32 {
     let ctrl = unsafe { &mut *(this as *mut NexusController) };
-    ctrl.ref_count.fetch_add(1, Ordering::Relaxed).wrapping_add(1)
+    ctrl.ref_count
+        .fetch_add(1, Ordering::Relaxed)
+        .wrapping_add(1)
 }
 
 unsafe extern "C" fn ctrl_release(this: *mut std::ffi::c_void) -> u32 {
     let ctrl = unsafe { &mut *(this as *mut NexusController) };
-    let count = ctrl.ref_count.fetch_sub(1, Ordering::Relaxed).wrapping_sub(1);
+    let count = ctrl
+        .ref_count
+        .fetch_sub(1, Ordering::Relaxed)
+        .wrapping_sub(1);
     if count == 0 {
         unsafe {
             let _ = Box::from_raw(this as *mut NexusController);
@@ -447,19 +460,18 @@ unsafe extern "C" fn ctrl_setParamStringByValue(
     kNotImplemented
 }
 
-pub(crate) static CTRL_EDITCONTROLLER_VTABLE: IEditControllerVtbl =
-    IEditControllerVtbl {
-        plugin_base: &CTRL_PLUGINBASE_VTABLE,
-        getParameterCount: ctrl_getParameterCount,
-        getParameterInfo: ctrl_getParameterInfo,
-        getParamStringByValue: ctrl_getParamStringByValue,
-        getParamValueByString: ctrl_getParamValueByString,
-        setParamNormalized: ctrl_setParamNormalized,
-        getParamNormalized: ctrl_getParamNormalized,
-        setComponentState: ctrl_setComponentState,
-        getComponentState: ctrl_getComponentState,
-        setParamStringByValue: ctrl_setParamStringByValue,
-    };
+pub(crate) static CTRL_EDITCONTROLLER_VTABLE: IEditControllerVtbl = IEditControllerVtbl {
+    plugin_base: &CTRL_PLUGINBASE_VTABLE,
+    getParameterCount: ctrl_getParameterCount,
+    getParameterInfo: ctrl_getParameterInfo,
+    getParamStringByValue: ctrl_getParamStringByValue,
+    getParamValueByString: ctrl_getParamValueByString,
+    setParamNormalized: ctrl_setParamNormalized,
+    getParamNormalized: ctrl_getParamNormalized,
+    setComponentState: ctrl_setComponentState,
+    getComponentState: ctrl_getComponentState,
+    setParamStringByValue: ctrl_setParamStringByValue,
+};
 
 // ============================================================================
 // PluginFactory Implementation
@@ -493,12 +505,18 @@ unsafe extern "C" fn factory_queryInterface(
 
 unsafe extern "C" fn factory_addRef(this: *mut std::ffi::c_void) -> u32 {
     let factory = unsafe { &mut *(this as *mut PluginFactory) };
-    factory.ref_count.fetch_add(1, Ordering::Relaxed).wrapping_add(1)
+    factory
+        .ref_count
+        .fetch_add(1, Ordering::Relaxed)
+        .wrapping_add(1)
 }
 
 unsafe extern "C" fn factory_release(this: *mut std::ffi::c_void) -> u32 {
     let factory = unsafe { &mut *(this as *mut PluginFactory) };
-    let count = factory.ref_count.fetch_sub(1, Ordering::Relaxed).wrapping_sub(1);
+    let count = factory
+        .ref_count
+        .fetch_sub(1, Ordering::Relaxed)
+        .wrapping_sub(1);
     if count == 0 {
         unsafe {
             let _ = Box::from_raw(this as *mut PluginFactory);
