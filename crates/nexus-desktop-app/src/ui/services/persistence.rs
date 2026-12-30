@@ -5,11 +5,12 @@
 //! Includes schema versioning and migration for forward/backward compatibility.
 
 use crate::ui::library::models::LibraryCollection;
+use crate::ui::theme::ThemeVariant;
 use serde::{Deserialize, Serialize};
 use std::path::PathBuf;
 
 /// Current schema version for persisted app state.
-const SCHEMA_VERSION: u32 = 1;
+const SCHEMA_VERSION: u32 = 2;
 
 /// Persisted application state.
 #[derive(Debug, Clone, Serialize, Deserialize)]
@@ -33,7 +34,7 @@ impl Default for AppState {
             recent_instrument_ids: Vec::new(),
             library_dirs: Vec::new(),
             window_size: None,
-            theme_variant: "dark".to_string(),
+            theme_variant: ThemeVariant::Dark.label().to_string(),
         }
     }
 }
@@ -84,8 +85,12 @@ impl PersistenceManager {
     /// Migrate state to the current schema version.
     fn migrate(&self, state: &mut AppState) {
         match state.schema_version {
-            0 => {
-                // Version 0 had no schema_version field; defaults apply
+            0 | 1 => {
+                // Version 0 or 1 had no theme_variant or had it as string
+                // Default to dark theme
+                if state.theme_variant.is_empty() {
+                    state.theme_variant = ThemeVariant::Dark.label().to_string();
+                }
                 state.schema_version = SCHEMA_VERSION;
             }
             v if v < SCHEMA_VERSION => {
@@ -160,12 +165,13 @@ mod tests {
 
         let pm = PersistenceManager::new(temp_dir.clone());
 
-        // Write a state file with schema_version 0 (old format)
-        let old_state = r#"{"schema_version": 0, "library_collection": {"creators": [], "libraries": [], "categories": [], "instruments": []}, "favorite_instrument_ids": [], "recent_instrument_ids": [], "library_dirs": [], "window_size": null, "theme_variant": "dark"}"#;
+        // Write a state file with schema_version 1 (old format, no theme)
+        let old_state = r#"{"schema_version": 1, "library_collection": {"creators": [], "libraries": [], "categories": [], "instruments": []}, "favorite_instrument_ids": [], "recent_instrument_ids": [], "library_dirs": [], "window_size": null, "theme_variant": ""}"#;
         std::fs::write(&pm.state_file, old_state).unwrap();
 
         let loaded = pm.load().unwrap();
         assert_eq!(loaded.schema_version, SCHEMA_VERSION);
+        assert_eq!(loaded.theme_variant, "Escuro");
 
         let _ = std::fs::remove_dir_all(&temp_dir);
     }
