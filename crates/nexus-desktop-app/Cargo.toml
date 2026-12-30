@@ -28,5 +28,6 @@ crossbeam-channel = { workspace = true }
 atomic-float = { workspace = true }
 rfd = { workspace = true }
 midir = { workspace = true }
+image = { workspace = true }
 serde = { workspace = true, features = ["derive"] }
 serde_json = { workspace = true }
