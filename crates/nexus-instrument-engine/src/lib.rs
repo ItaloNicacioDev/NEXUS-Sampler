@@ -559,13 +559,18 @@ pub struct MidiMappingEngine {
 /// A mapped CC message.
 #[derive(Debug, Clone)]
 pub struct MappedCc {
+    /// MIDI CC number (0-127).
     pub cc_number: u8,
+    /// Name of the instrument parameter this CC controls.
     pub parameter_name: String,
+    /// Minimum mapped value for the parameter.
     pub min_value: f32,
+    /// Maximum mapped value for the parameter.
     pub max_value: f32,
 }
 
 impl MidiMappingEngine {
+    /// Creates a new empty MIDI mapping engine.
     pub fn new() -> Self {
         Self {
             cc_mappings: Vec::new(),
@@ -630,6 +635,7 @@ impl Default for InstrumentEngine {
 }
 
 impl InstrumentEngine {
+    /// Creates a new instrument engine with default settings.
     pub fn new() -> Self {
         Self {
             registry: InstrumentRegistry::new(),
@@ -710,15 +716,13 @@ impl InstrumentEngine {
 
     /// Process a MIDI CC message.
     pub fn process_cc(&self, instrument_id: InstrumentId, cc_number: u8, value: u8) -> Option<(String, f32)> {
-        let instrument = self.registry.get(instrument_id)?;
-        let _instrument = instrument;
+        let _instrument = self.registry.get(instrument_id)?;
         self.midi_mapping_engine.lock().unwrap().process_cc(cc_number, value)
     }
 
     /// Get parameter value.
     pub fn get_parameter(&self, instrument_id: InstrumentId, name: &str) -> Option<f32> {
-        let instrument = self.registry.get(instrument_id)?;
-        let _instrument = instrument;
+        let _instrument = self.registry.get(instrument_id)?;
         self.midi_mapping_engine.lock().unwrap().get_parameter(name)
     }
 
@@ -740,8 +744,7 @@ impl InstrumentEngine {
 
     /// Get next sample from a Round Robin group.
     pub fn next_round_robin_sample(&self, instrument_id: InstrumentId, group_name: &str) -> Option<PathBuf> {
-        let instrument = self.registry.get(instrument_id)?;
-        let _instrument = instrument;
+        let _instrument = self.registry.get(instrument_id)?;
         self.mapping_engine.lock().unwrap().next_round_robin_sample(group_name).cloned()
     }
 }
