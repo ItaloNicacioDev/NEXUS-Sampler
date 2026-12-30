@@ -10,9 +10,9 @@
 
 use hound;
 use nexus_core::{
-    CoreResult, InstrumentDefinition, Sample, SampleMetadata, ZoneDefinition,
-    KeyswitchDefinition, RoundRobinGroup, PlaybackParameters, VelocityLayer,
-    ArticulationDefinition, EnvelopeDefinition, FilterDefinition, CcMapping,
+    ArticulationDefinition, CcMapping, CoreResult, EnvelopeDefinition, FilterDefinition,
+    InstrumentDefinition, KeyswitchDefinition, PlaybackParameters, RoundRobinGroup, Sample,
+    SampleMetadata, VelocityLayer, ZoneDefinition,
 };
 use std::collections::HashMap;
 use std::io::{Cursor, Read, Seek};
@@ -307,17 +307,26 @@ pub struct SfzReader {
 
 impl SfzReader {
     pub fn new(path: &str) -> Self {
-        Self { path: path.to_string() }
+        Self {
+            path: path.to_string(),
+        }
     }
 }
 
 impl nexus_core::InstrumentReader for SfzReader {
     fn read_instrument(&mut self) -> CoreResult<InstrumentDefinition> {
-        let content = std::fs::read_to_string(&self.path)
-            .map_err(|e| nexus_core::CoreError::IoError(format!("Failed to read {}: {}", self.path, e)))?;
+        let content = std::fs::read_to_string(&self.path).map_err(|e| {
+            nexus_core::CoreError::IoError(format!("Failed to read {}: {}", self.path, e))
+        })?;
 
         let mut instrument = InstrumentDefinition {
-            name: self.path.rsplit('/').next().or(Some(&self.path)).unwrap().to_string(),
+            name: self
+                .path
+                .rsplit('/')
+                .next()
+                .or(Some(&self.path))
+                .unwrap()
+                .to_string(),
             author: None,
             vendor: None,
             category: None,
@@ -421,30 +430,66 @@ fn parse_region(
 
     // Extract zone parameters
     let sample_path = params.get("sample")?.clone();
-    let lokey = params.get("lokey").and_then(|v| v.parse().ok()).unwrap_or(0);
-    let hikey = params.get("hikey").and_then(|v| v.parse().ok()).unwrap_or(127);
-    let lovel = params.get("lovel").and_then(|v| v.parse().ok()).unwrap_or(0);
-    let hivel = params.get("hivel").and_then(|v| v.parse().ok()).unwrap_or(127);
-    let pitch_keycenter = params.get("pitch_keycenter").and_then(|v| v.parse().ok()).unwrap_or(60);
+    let lokey = params
+        .get("lokey")
+        .and_then(|v| v.parse().ok())
+        .unwrap_or(0);
+    let hikey = params
+        .get("hikey")
+        .and_then(|v| v.parse().ok())
+        .unwrap_or(127);
+    let lovel = params
+        .get("lovel")
+        .and_then(|v| v.parse().ok())
+        .unwrap_or(0);
+    let hivel = params
+        .get("hivel")
+        .and_then(|v| v.parse().ok())
+        .unwrap_or(127);
+    let pitch_keycenter = params
+        .get("pitch_keycenter")
+        .and_then(|v| v.parse().ok())
+        .unwrap_or(60);
 
-    let volume = params.get("volume").and_then(|v| v.parse::<f32>().ok()).unwrap_or(0.0);
-    let pan = params.get("pan").and_then(|v| v.parse::<f32>().ok()).unwrap_or(0.0);
-    let tune = params.get("tune").and_then(|v| v.parse::<f32>().ok()).unwrap_or(0.0);
-    let transpose = params.get("transpose").and_then(|v| v.parse::<i32>().ok()).unwrap_or(0);
+    let volume = params
+        .get("volume")
+        .and_then(|v| v.parse::<f32>().ok())
+        .unwrap_or(0.0);
+    let pan = params
+        .get("pan")
+        .and_then(|v| v.parse::<f32>().ok())
+        .unwrap_or(0.0);
+    let tune = params
+        .get("tune")
+        .and_then(|v| v.parse::<f32>().ok())
+        .unwrap_or(0.0);
+    let transpose = params
+        .get("transpose")
+        .and_then(|v| v.parse::<i32>().ok())
+        .unwrap_or(0);
 
-    let offset = params.get("offset").and_then(|v| v.parse::<u64>().ok()).unwrap_or(0);
+    let offset = params
+        .get("offset")
+        .and_then(|v| v.parse::<u64>().ok())
+        .unwrap_or(0);
     let end = params.get("end").and_then(|v| v.parse::<u64>().ok());
 
     let loop_start = params.get("loop_start").and_then(|v| v.parse::<u64>().ok());
     let loop_end = params.get("loop_end").and_then(|v| v.parse::<u64>().ok());
 
-    let loop_mode = params.get("loop_mode").map(|s| s.as_str()).unwrap_or("no_loop");
+    let loop_mode = params
+        .get("loop_mode")
+        .map(|s| s.as_str())
+        .unwrap_or("no_loop");
 
     let articulation = params.get("sw_label").cloned().or_else(|| {
-        params.get("sw_down").and_then(|v| v.parse::<u32>().ok()).and_then(|n| {
-            // Simple mapping: sw_down note maps to articulation name
-            Some(format!("sw_{}", n))
-        })
+        params
+            .get("sw_down")
+            .and_then(|v| v.parse::<u32>().ok())
+            .and_then(|n| {
+                // Simple mapping: sw_down note maps to articulation name
+                Some(format!("sw_{}", n))
+            })
     });
 
     Some(ZoneDefinition {
@@ -455,7 +500,10 @@ fn parse_region(
         hivel,
         pitch_keycenter,
         sample_path,
-        sample_offset_frames: params.get("offset").and_then(|e| e.parse::<u64>().ok()).unwrap_or(0),
+        sample_offset_frames: params
+            .get("offset")
+            .and_then(|e| e.parse::<u64>().ok())
+            .unwrap_or(0),
         sample_length_frames: params.get("end").and_then(|e| e.parse::<u64>().ok()),
         loop_start: params.get("loop_start").and_then(|l| l.parse::<u64>().ok()),
         loop_end: params.get("loop_end").and_then(|l| l.parse::<u64>().ok()),
@@ -481,13 +529,19 @@ fn parse_keyswitch(params: &HashMap<String, String>) -> Option<KeyswitchDefiniti
 /// Parse a round robin group definition.
 fn parse_round_robin_group(params: &HashMap<String, String>) -> Option<RoundRobinGroup> {
     let rr_group = params.get("rr_group")?.clone();
-    let _rr_key = params.get("rr_key").and_then(|v| v.parse::<u32>().ok()).unwrap_or(0);
+    let _rr_key = params
+        .get("rr_key")
+        .and_then(|v| v.parse::<u32>().ok())
+        .unwrap_or(0);
 
     Some(RoundRobinGroup {
         name: rr_group,
         samples: vec![],
         current_index: 0,
-        reset_on_note_off: params.get("rr_reset").and_then(|v| v.parse().ok()).unwrap_or(true),
+        reset_on_note_off: params
+            .get("rr_reset")
+            .and_then(|v| v.parse().ok())
+            .unwrap_or(true),
     })
 }
 
@@ -506,17 +560,26 @@ pub struct DecentSamplerReader {
 
 impl DecentSamplerReader {
     pub fn new(path: &str) -> Self {
-        Self { path: path.to_string() }
+        Self {
+            path: path.to_string(),
+        }
     }
 }
 
 impl nexus_core::InstrumentReader for DecentSamplerReader {
     fn read_instrument(&mut self) -> CoreResult<InstrumentDefinition> {
-        let content = std::fs::read_to_string(&self.path)
-            .map_err(|e| nexus_core::CoreError::IoError(format!("Failed to read {}: {}", self.path, e)))?;
+        let content = std::fs::read_to_string(&self.path).map_err(|e| {
+            nexus_core::CoreError::IoError(format!("Failed to read {}: {}", self.path, e))
+        })?;
 
         let mut instrument = InstrumentDefinition {
-            name: self.path.rsplit('/').next().or(Some(&self.path)).unwrap().to_string(),
+            name: self
+                .path
+                .rsplit('/')
+                .next()
+                .or(Some(&self.path))
+                .unwrap()
+                .to_string(),
             author: None,
             vendor: None,
             category: None,
@@ -658,7 +721,6 @@ fn extract_attribute(line: &str, attr_name: &str) -> Option<String> {
     let end = rest.find(quote_char)?;
     Some(rest[..end].to_string())
 }
-
 
 #[cfg(test)]
 mod tests {
