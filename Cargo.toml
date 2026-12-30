@@ -68,6 +68,9 @@ dasp = "0.11"
 # MIDI
 midir = "0.8"
 
+# Cover art decoding (bibliotecas)
+image = { version = "0.25", default-features = false, features = ["jpeg", "png"] }
+
 # Database
 rusqlite = { version = "0.31", features = ["bundled"] }
 
