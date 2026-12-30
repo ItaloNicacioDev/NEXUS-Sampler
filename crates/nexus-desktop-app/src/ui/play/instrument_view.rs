@@ -59,15 +59,18 @@ impl InstrumentView {
 
     /// Render the instrument view.
     pub fn show(&mut self, ui: &mut Ui, theme: &Theme) {
-        ui.heading(egui::RichText::new("Instrument").strong().color(theme.text_primary));
+        ui.heading(
+            egui::RichText::new("Instrument")
+                .strong()
+                .color(theme.text_primary),
+        );
         ui.separator();
 
         match self.load_state {
             InstrumentLoadState::Pending => {
                 ui.add_space(8.0);
                 ui.label(
-                    egui::RichText::new("Carregando instrumento…")
-                        .color(theme.text_secondary),
+                    egui::RichText::new("Carregando instrumento…").color(theme.text_secondary),
                 );
                 ui.add_space(8.0);
             }
@@ -124,12 +127,18 @@ impl InstrumentView {
                                     .color(theme.text_secondary),
                             );
                             ui.label(
-                                egui::RichText::new(format!("Articulações: {}", def.articulations.len()))
-                                    .color(theme.text_secondary),
+                                egui::RichText::new(format!(
+                                    "Articulações: {}",
+                                    def.articulations.len()
+                                ))
+                                .color(theme.text_secondary),
                             );
                             ui.label(
-                                egui::RichText::new(format!("Keyswitches: {}", def.keyswitches.len()))
-                                    .color(theme.text_secondary),
+                                egui::RichText::new(format!(
+                                    "Keyswitches: {}",
+                                    def.keyswitches.len()
+                                ))
+                                .color(theme.text_secondary),
                             );
                             ui.end_row();
                         });
