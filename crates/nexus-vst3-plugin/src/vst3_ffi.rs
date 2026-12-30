@@ -4,6 +4,7 @@
 //! COM interfaces manually. These match the VST3 v3.x ABI:
 //! - All interfaces inherit from FUnknown (queryInterface, addRef, release)
 //! - Interfaces use a vtable (pointer to function pointers)
+//! - Base interface is referenced by pointer in derived vtables (COM-style)
 //! - Strings are UTF-16 (TChar = u16)
 //! - Three-character IDs (TUID) are 16-byte arrays
 //!
@@ -61,20 +62,26 @@ pub struct FUnknownVtbl {
     pub release: unsafe extern "C" fn(*mut c_void) -> u32,
 }
 
+unsafe impl Sync for FUnknownVtbl {}
+unsafe impl Send for FUnknownVtbl {}
+
 /// FUnknown base interface.
 #[repr(C)]
 pub struct FUnknown {
     pub vtable: *const FUnknownVtbl,
 }
 
-/// IPluginBase vtable (inherits FUnknown).
+/// IPluginBase vtable (inherits FUnknown via pointer).
 #[repr(C)]
 pub struct IPluginBaseVtbl {
-    pub unknown: FUnknownVtbl,
+    pub unknown: *const FUnknownVtbl,
     pub getName: unsafe extern "C" fn(*mut c_void, *mut u16, u32) -> Tresult,
     pub getVendor: unsafe extern "C" fn(*mut c_void, *mut u16, u32) -> Tresult,
     pub getVersion: unsafe extern "C" fn(*mut c_void, *mut u16, u32) -> Tresult,
 }
+
+unsafe impl Sync for IPluginBaseVtbl {}
+unsafe impl Send for IPluginBaseVtbl {}
 
 /// IPluginBase interface.
 #[repr(C)]
@@ -82,10 +89,10 @@ pub struct IPluginBase {
     pub vtable: *const IPluginBaseVtbl,
 }
 
-/// IAudioProcessor vtable.
+/// IAudioProcessor vtable (inherits IPluginBase via pointer).
 #[repr(C)]
 pub struct IAudioProcessorVtbl {
-    pub plugin_base: IPluginBaseVtbl,
+    pub plugin_base: *const IPluginBaseVtbl,
     pub setActive: unsafe extern "C" fn(*mut c_void, Tribool) -> Tresult,
     pub process: unsafe extern "C" fn(*mut c_void, *mut c_void) -> Tresult,
     pub setSampleRate: unsafe extern "C" fn(*mut c_void, f64) -> Tresult,
@@ -101,16 +108,19 @@ pub struct IAudioProcessorVtbl {
     pub getParameterNormalized: unsafe extern "C" fn(*mut c_void, i32) -> f64,
 }
 
+unsafe impl Sync for IAudioProcessorVtbl {}
+unsafe impl Send for IAudioProcessorVtbl {}
+
 /// IAudioProcessor interface.
 #[repr(C)]
 pub struct IAudioProcessor {
     pub vtable: *const IAudioProcessorVtbl,
 }
 
-/// IEditController vtable.
+/// IEditController vtable (inherits IPluginBase via pointer).
 #[repr(C)]
 pub struct IEditControllerVtbl {
-    pub plugin_base: IPluginBaseVtbl,
+    pub plugin_base: *const IPluginBaseVtbl,
     pub getParameterCount: unsafe extern "C" fn(*mut c_void) -> i32,
     pub getParameterInfo: unsafe extern "C" fn(*mut c_void, i32, *mut ParamInfo) -> Tresult,
     pub getParamStringByValue: unsafe extern "C" fn(*mut c_void, i32, f64, *mut u16, u32) -> Tresult,
@@ -122,16 +132,19 @@ pub struct IEditControllerVtbl {
     pub setParamStringByValue: unsafe extern "C" fn(*mut c_void, i32, f64, *mut u16, u32) -> Tresult,
 }
 
+unsafe impl Sync for IEditControllerVtbl {}
+unsafe impl Send for IEditControllerVtbl {}
+
 /// IEditController interface.
 #[repr(C)]
 pub struct IEditController {
     pub vtable: *const IEditControllerVtbl,
 }
 
-/// IPluginFactory vtable.
+/// IPluginFactory vtable (inherits FUnknown via pointer).
 #[repr(C)]
 pub struct IPluginFactoryVtbl {
-    pub unknown: FUnknownVtbl,
+    pub unknown: *const FUnknownVtbl,
     pub countClasses: unsafe extern "C" fn(*mut c_void) -> i32,
     pub getClassInfo: unsafe extern "C" fn(*mut c_void, i32, *mut PClassInfo) -> Tresult,
     pub createInstance: unsafe extern "C" fn(
@@ -142,6 +155,9 @@ pub struct IPluginFactoryVtbl {
     ) -> Tresult,
 }
 
+unsafe impl Sync for IPluginFactoryVtbl {}
+unsafe impl Send for IPluginFactoryVtbl {}
+
 /// IPluginFactory interface.
 #[repr(C)]
 pub struct IPluginFactory {
@@ -149,53 +165,24 @@ pub struct IPluginFactory {
 }
 
 // ============================================================================
-// VST3 Class IDs (CIDs)
+// VST3 Class IDs (CIDs) — exactly 16 bytes each
 // ============================================================================
 
 /// Component class ID (processor) — NEXUS Sampler Processor.
-pub const CLASS_ID_PROCESSOR: FUID = *b"NEXUSPROC0000001";
+pub const CLASS_ID_PROCESSOR: FUID = *b"NEXUSPROC01\0\0\0\0\0";
 
 /// Controller class ID — NEXUS Sampler Controller.
-pub const CLASS_ID_CONTROLLER: FUID = *b"NEXUSCTRL0000001";
+pub const CLASS_ID_CONTROLLER: FUID = *b"NEXUSCTRL01\0\0\0\0\0";
 
 /// Factory class ID.
-pub const CLASS_ID_FACTORY: FUID = *b"NEXUSFACTORY0001";
+pub const CLASS_ID_FACTORY: FUID = *b"NEXUSFACT01\0\0\0\0\0";
 
 /// Component category: Instrument.
-pub const CATEGORY_INSTRUMENT: FUID = *b"VST3InstrumentCategory00";
-
-// ============================================================================
-// Plugin Factory Implementation
-// ============================================================================
-
-/// Plugin factory — creates processor and controller instances.
-pub struct PluginFactory {
-    ref_count: std::sync::atomic::AtomicU32,
-}
-
-impl PluginFactory {
-    pub fn new() -> Self {
-        Self {
-            ref_count: std::sync::atomic::AtomicU32::new(1),
-        }
-    }
-
-    pub fn as_ptr(&self) -> *mut IPluginFactory {
-        self as *const PluginFactory as *mut IPluginFactory
-    }
-}
+pub const CATEGORY_INSTRUMENT: FUID = *b"VST3Instrument\0\0";
 
 // ============================================================================
 // VST3 Entry Points
 // ============================================================================
-
-/// Entry point: returns the plugin factory.
-/// This is the primary function VST3 hosts call to load the plugin.
-#[no_mangle]
-pub unsafe extern "C" fn GetPluginFactory() -> *mut c_void {
-    let factory = Box::new(PluginFactory::new());
-    Box::into_raw(factory) as *mut c_void
-}
 
 /// Plugin factory version.
 #[no_mangle]
