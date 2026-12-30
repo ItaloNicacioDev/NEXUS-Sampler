@@ -24,9 +24,10 @@
 use arc_swap::ArcSwap;
 use crossbeam_channel::{Receiver, Sender};
 use nexus_core::{
-    cc, CoreError, CoreResult, InstrumentDefinition, MidiMessage, Sample,
-    SampleMetadata, VelocityLayer, RoundRobinGroup, KeyswitchDefinition,
-    EnvelopeDefinition, FilterDefinition, PlaybackParameters,
+    cc, ArticulationDefinition, ArticulationType, CoreError, CoreResult, CcMapping,
+    InstrumentDefinition, MidiMessage, Sample, SampleMetadata, VelocityLayer,
+    RoundRobinGroup, KeyswitchDefinition, EnvelopeDefinition, FilterDefinition,
+    PlaybackParameters, ZoneDefinition,
 };
 use nexus_format_readers::{
     UniversalReader, SfzReader, DecentSamplerReader,
@@ -765,7 +766,7 @@ mod tests {
 
     #[test]
     fn instrument_registry_register_and_get() {
-        let registry = InstrumentRegistry::new();
+        let mut registry = InstrumentRegistry::new();
         let def = InstrumentDefinition {
             name: "Test Instrument".to_string(),
             author: None,
