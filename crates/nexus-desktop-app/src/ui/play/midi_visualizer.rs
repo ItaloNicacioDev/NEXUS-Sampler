@@ -1,14 +1,21 @@
 //! MIDI visualizer for the PLAY tab.
 //!
-//! Shows incoming MIDI activity (notes, CC) as visual indicators.
+//! Shows incoming MIDI activity (notes with velocity, CC) as visual indicators.
 
 use crate::ui::theme::Theme;
 use egui::Ui;
 use nexus_core::MidiMessage;
 
+/// An active MIDI note with its velocity.
+#[derive(Debug, Clone)]
+pub struct ActiveNote {
+    pub note: u8,
+    pub velocity: u8,
+}
+
 /// Visualizer for incoming MIDI activity.
 pub struct MidiVisualizer {
-    pub active_notes: Vec<u8>,
+    pub active_notes: Vec<ActiveNote>,
     pub last_cc: Option<(u8, u8)>,
     pub max_active_notes: usize,
 }
@@ -32,8 +39,13 @@ impl MidiVisualizer {
     pub fn process_message(&mut self, msg: &MidiMessage) {
         match msg {
             MidiMessage::NoteOn { note, velocity, .. } if *velocity > 0 => {
-                if !self.active_notes.contains(note) {
-                    self.active_notes.push(*note);
+                if let Some(existing) = self.active_notes.iter_mut().find(|n| n.note == *note) {
+                    existing.velocity = *velocity;
+                } else {
+                    self.active_notes.push(ActiveNote {
+                        note: *note,
+                        velocity: *velocity,
+                    });
                     if self.active_notes.len() > self.max_active_notes {
                         self.active_notes.remove(0);
                     }
@@ -43,7 +55,7 @@ impl MidiVisualizer {
                 note, velocity: 0, ..
             }
             | MidiMessage::NoteOff { note, .. } => {
-                self.active_notes.retain(|&n| n != *note);
+                self.active_notes.retain(|n| n.note != *note);
             }
             MidiMessage::ControlChange { cc, value, .. } => {
                 self.last_cc = Some((*cc, *value));
@@ -66,17 +78,20 @@ impl MidiVisualizer {
         }
 
         egui::Grid::new("midi_activity_grid")
-            .num_columns(2)
+            .num_columns(3)
             .spacing([10.0, 2.0])
             .show(ui, |ui| {
-                for &note in &self.active_notes {
-                    ui.label(format!("Note {}", note));
+                for note in &self.active_notes {
+                    let velocity_pct = (note.velocity as f32 / 127.0 * 100.0) as u32;
+                    ui.label(format!("Nota {}", note.note));
+                    ui.label(format!("Vel: {}%", velocity_pct));
                     ui.colored_label(theme.key_activity, "● ON");
                     ui.end_row();
                 }
                 if let Some((cc, value)) = self.last_cc {
                     ui.label(format!("CC {}", cc));
                     ui.label(format!("{}", value));
+                    ui.colored_label(theme.accent, "●");
                     ui.end_row();
                 }
             });
@@ -109,7 +124,9 @@ mod tests {
             velocity: 100,
             channel: 0,
         });
-        assert!(viz.active_notes.contains(&60));
+        assert_eq!(viz.active_notes.len(), 1);
+        assert_eq!(viz.active_notes[0].note, 60);
+        assert_eq!(viz.active_notes[0].velocity, 100);
     }
 
     #[test]
@@ -125,7 +142,7 @@ mod tests {
             velocity: 0,
             channel: 0,
         });
-        assert!(!viz.active_notes.contains(&60));
+        assert!(viz.active_notes.is_empty());
     }
 
     #[test]
@@ -137,5 +154,22 @@ mod tests {
             channel: 0,
         });
         assert_eq!(viz.last_cc, Some((64, 80)));
+    }
+
+    #[test]
+    fn midi_visualizer_velocity_update() {
+        let mut viz = MidiVisualizer::new();
+        viz.process_message(&MidiMessage::NoteOn {
+            note: 60,
+            velocity: 50,
+            channel: 0,
+        });
+        viz.process_message(&MidiMessage::NoteOn {
+            note: 60,
+            velocity: 100,
+            channel: 0,
+        });
+        assert_eq!(viz.active_notes.len(), 1);
+        assert_eq!(viz.active_notes[0].velocity, 100);
     }
 }
