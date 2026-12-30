@@ -28,7 +28,7 @@ use crate::ui::play::{
 };
 use crate::ui::services::{
     instrument_loader::InstrumentLoaderService, library_manager::LibraryManager,
-    persistence::PersistenceManager,
+    notifications::NotificationManager, persistence::PersistenceManager,
 };
 use crate::ui::theme::Theme;
 
@@ -44,6 +44,7 @@ pub struct DesktopApp {
     available_midi_ports: Vec<String>,
     selected_midi_port: Option<String>,
     loaded_instrument: Option<String>,
+    notifications: NotificationManager,
 
     // Phase 2.4.7: UI state
     theme: Theme,
@@ -85,6 +86,7 @@ impl DesktopApp {
             available_midi_ports: Vec::new(),
             selected_midi_port: None,
             loaded_instrument: None,
+            notifications: NotificationManager::new(),
 
             theme: Theme::default(),
             navigation: Navigation::new(),
@@ -331,12 +333,16 @@ impl DesktopApp {
                     self.midi_keyboard
                         .from_instrument(&zones, &ks_notes, note_range);
                     self.parameter_panel.from_instrument(&def);
+                    self.notifications
+                        .success(format!("Instrumento carregado: {}", def.name));
                 }
             }
             crate::ui::services::instrument_loader::LoaderServiceState::Failed(_, msg) => {
                 self.instrument_view
                     .set_load_state(nexus_instrument_engine::InstrumentLoadState::Failed);
                 eprintln!("Instrument load failed: {}", msg);
+                self.notifications
+                    .error(format!("Falha ao carregar: {}", msg));
             }
             _ => {}
         }
@@ -508,6 +514,19 @@ impl eframe::App for DesktopApp {
         if self.manage_dialog.open {
             self.manage_dialog.show(ctx, &self.theme);
         }
+
+        // Notifications (bottom-right corner)
+        let screen_rect = ctx.available_rect();
+        let notify_pos = egui::pos2(screen_rect.right() - 300.0, screen_rect.bottom() - 200.0);
+        let notifications = &mut self.notifications;
+        let theme_ref = &self.theme;
+        egui::Area::new(egui::Id::new("notifications"))
+            .fixed_pos(notify_pos)
+            .show(ctx, |ui| {
+                ui.with_layout(egui::Layout::bottom_up(egui::Align::Center), |ui| {
+                    notifications.show(ui, theme_ref);
+                });
+            });
 
         // Request repaint for audio metering and keyboard visual updates
         ctx.request_repaint_after(std::time::Duration::from_millis(30));
