@@ -1,11 +1,15 @@
 //! Library grid component for the sidebar.
 //!
-//! Displays instruments in a 3-column grid with cover art and name.
-//! Double-click or drag to load an instrument.
+//! Displays instruments as cards (cover when the parent library has one,
+//! name below). Double-click loads an instrument.
 
 use crate::ui::library::models::BrowserInstrument;
+use crate::ui::shared::cover::truncate_to_width;
+use crate::ui::shared::cover::CoverCache;
 use crate::ui::theme::Theme;
-use egui::Ui;
+use egui::{Color32, Ui};
+use std::collections::HashMap;
+use std::path::PathBuf;
 
 /// A single instrument card in the library grid.
 pub struct LibraryItem {
@@ -24,20 +28,16 @@ impl LibraryItem {
     }
 
     /// Render the instrument card.
-    pub fn show(&mut self, ui: &mut Ui, theme: &Theme) -> Option<String> {
+    pub fn show(
+        &mut self,
+        ui: &mut Ui,
+        theme: &Theme,
+        cover: Option<&egui::TextureHandle>,
+    ) -> Option<String> {
         let mut load_instrument: Option<String> = None;
-        let card_size = egui::Vec2::new(72.0, 96.0);
+        let card_size = egui::Vec2::new(72.0, 104.0);
 
-        let response = ui.add(egui::Label::new("")).on_hover_ui(|ui| {
-            ui.label(&self.instrument.name);
-            ui.label(format!("{}", self.instrument.format));
-        });
-
-        let response = ui.allocate_rect(
-            egui::Rect::from_center_size(ui.cursor().min, card_size),
-            egui::Sense::click(),
-        );
-        let rect = response.rect;
+        let (rect, response) = ui.allocate_exact_size(card_size, egui::Sense::click());
 
         if response.hovered() {
             self.is_hovered = true;
@@ -50,57 +50,75 @@ impl LibraryItem {
             load_instrument = Some(self.instrument.id.clone());
         }
 
-        // Draw card background
+        // Card background (rounded 8)
+        let painter = ui.painter();
         let bg_color = if self.is_hovered {
             theme.bg_hover
-        } else if self.is_selected {
-            theme.bg_active
         } else {
             theme.bg_panel
         };
-        ui.painter().rect_filled(rect, 4.0, bg_color);
-        ui.painter().rect_stroke(rect, 4.0, egui::Stroke::new(1.0, theme.border));
-
-        // Draw cover art placeholder (instrument icon)
-        let cover_rect = egui::Rect::from_center_size(
-            rect.center_top() + egui::Vec2::new(0.0, -16.0),
-            egui::Vec2::splat(44.0),
-        );
-        ui.painter().rect_filled(cover_rect, 3.0, theme.bg_surface);
-        ui.painter().rect_stroke(cover_rect, 3.0, egui::Stroke::new(1.0, theme.border));
-
-        // Draw instrument type icon
-        let icon = match self.instrument.format.as_str() {
-            "SFZ" => "SFZ",
-            "NKI" | "NKM" | "NKC" | "NKX" | "NCW" | "NICNT" => "K",
-            "EWI" | "OPUS" => "EW",
-            "DSPRESET" => "DS",
-            _ => "S",
-        };
-        ui.painter().text(
-            cover_rect.center(),
-            egui::Align2::CENTER_CENTER,
-            icon,
-            egui::FontId::proportional(14.0),
-            theme.text_secondary,
+        painter.rect_filled(rect, 8.0, bg_color);
+        painter.rect_stroke(
+            rect,
+            8.0,
+            egui::Stroke::new(
+                1.0_f32,
+                if self.is_selected {
+                    theme.accent
+                } else {
+                    theme.border
+                },
+            ),
         );
 
-        // Draw instrument name
-        ui.painter().text(
-            rect.center_bottom() + egui::Vec2::new(0.0, 4.0),
-            egui::Align2::CENTER_TOP,
+        // Cover art (texture when available, placeholder otherwise)
+        let cover_rect = egui::Rect::from_min_size(
+            egui::pos2(rect.min.x + 8.0, rect.min.y + 8.0),
+            egui::Vec2::splat(56.0),
+        );
+        painter.rect_filled(cover_rect, 8.0, theme.bg_surface);
+        if let Some(tex) = cover {
+            painter.image(
+                tex.id(),
+                cover_rect,
+                egui::Rect::from_min_max(egui::pos2(0.0, 0.0), egui::pos2(1.0, 1.0)),
+                Color32::WHITE,
+            );
+        } else {
+            painter.rect_stroke(
+                cover_rect,
+                8.0,
+                egui::Stroke::new(1.0_f32, theme.border),
+            );
+            let icon = match self.instrument.format.as_str() {
+                "SFZ" => "SFZ",
+                "NKI" | "NKM" | "NKC" | "NKX" | "NCW" | "NICNT" => "K",
+                "EWI" | "OPUS" => "EW",
+                "DSPRESET" => "DS",
+                _ => "S",
+            };
+            painter.text(
+                cover_rect.center(),
+                egui::Align2::CENTER_CENTER,
+                icon,
+                egui::FontId::proportional(13.0),
+                theme.text_secondary,
+            );
+        }
+
+        // Instrument name (13 px, truncated to card width)
+        let name = truncate_to_width(
+            painter,
             &self.instrument.name,
-            egui::FontId::proportional(10.0),
-            theme.text_primary,
+            egui::FontId::proportional(13.0),
+            card_size.x - 8.0,
         );
-
-        // Draw format
-        ui.painter().text(
-            rect.center_bottom() + egui::Vec2::new(0.0, 16.0),
-            egui::Align2::CENTER_TOP,
-            &self.instrument.format,
-            egui::FontId::proportional(8.0),
-            theme.text_disabled,
+        painter.text(
+            egui::pos2(rect.center().x, rect.max.y - 6.0),
+            egui::Align2::CENTER_BOTTOM,
+            name,
+            egui::FontId::proportional(13.0),
+            theme.text_primary,
         );
 
         load_instrument
@@ -112,6 +130,10 @@ pub struct LibraryGrid {
     pub instruments: Vec<BrowserInstrument>,
     pub items: Vec<LibraryItem>,
     pub selected_id: Option<String>,
+    /// instrument_id -> cover path (da biblioteca, se houver)
+    pub covers: HashMap<String, PathBuf>,
+    /// Cache of decoded cover textures.
+    pub cover_cache: CoverCache,
 }
 
 impl Default for LibraryGrid {
@@ -126,15 +148,19 @@ impl LibraryGrid {
             instruments: Vec::new(),
             items: Vec::new(),
             selected_id: None,
+            covers: HashMap::new(),
+            cover_cache: CoverCache::new(),
         }
     }
 
     pub fn set_instruments(&mut self, instruments: Vec<BrowserInstrument>) {
         self.instruments = instruments.clone();
-        self.items = instruments
-            .into_iter()
-            .map(LibraryItem::new)
-            .collect();
+        self.items = instruments.into_iter().map(LibraryItem::new).collect();
+    }
+
+    /// Set cover paths (instrument_id -> cover path).
+    pub fn set_covers(&mut self, covers: HashMap<String, PathBuf>) {
+        self.covers = covers;
     }
 
     /// Render the grid.
@@ -151,7 +177,11 @@ impl LibraryGrid {
                     let is_selected = self.selected_id.as_ref() == Some(&item.instrument.id);
                     item.is_selected = is_selected;
 
-                    if item.show(ui, theme).is_some() {
+                    let cover = self
+                        .covers
+                        .get(&item.instrument.id)
+                        .and_then(|path| self.cover_cache.get(ui.ctx(), path));
+                    if item.show(ui, theme, cover.as_ref()).is_some() {
                         load_instrument = Some(item.instrument.id.clone());
                         self.selected_id = Some(item.instrument.id.clone());
                     }
@@ -174,6 +204,7 @@ mod tests {
     fn library_grid_default() {
         let grid = LibraryGrid::new();
         assert!(grid.items.is_empty());
+        assert!(grid.covers.is_empty());
     }
 
     #[test]
@@ -193,5 +224,14 @@ mod tests {
         grid.set_instruments(instruments);
         assert_eq!(grid.items.len(), 1);
         assert_eq!(grid.items[0].instrument.name, "Test Piano");
+    }
+
+    #[test]
+    fn library_grid_set_covers() {
+        let mut grid = LibraryGrid::new();
+        let mut covers = HashMap::new();
+        covers.insert("inst_1".to_string(), PathBuf::from("/lib/cover.png"));
+        grid.set_covers(covers);
+        assert!(grid.covers.contains_key("inst_1"));
     }
 }
