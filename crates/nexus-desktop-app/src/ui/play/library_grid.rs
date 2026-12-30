@@ -28,19 +28,20 @@ impl LibraryItem {
         let mut load_instrument: Option<String> = None;
         let card_size = egui::Vec2::new(72.0, 96.0);
 
-        let response = ui.add(egui::WidgetInfo::new()).on_hover_ui(|ui| {
+        let response = ui.add(egui::Label::new("")).on_hover_ui(|ui| {
             ui.label(&self.instrument.name);
             ui.label(format!("{}", self.instrument.format));
         });
 
-        let (rect, response) = ui.allocate_rect(
+        let response = ui.allocate_rect(
             egui::Rect::from_center_size(ui.cursor().min, card_size),
             egui::Sense::click(),
         );
+        let rect = response.rect;
 
         if response.hovered() {
             self.is_hovered = true;
-            ui.ctx().set_cursor_icon(egui::CursorIcon::Hand);
+            ui.ctx().set_cursor_icon(egui::CursorIcon::PointingHand);
         } else {
             self.is_hovered = false;
         }
