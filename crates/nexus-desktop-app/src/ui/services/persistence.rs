@@ -2,14 +2,20 @@
 //!
 //! Saves creators, libraries, categories, instruments, favorites, recents,
 //! and preferences to disk so state survives app restarts.
+//! Includes schema versioning and migration for forward/backward compatibility.
 
 use crate::ui::library::models::LibraryCollection;
 use serde::{Deserialize, Serialize};
 use std::path::PathBuf;
 
+/// Current schema version for persisted app state.
+const SCHEMA_VERSION: u32 = 1;
+
 /// Persisted application state.
 #[derive(Debug, Clone, Serialize, Deserialize)]
 pub struct AppState {
+    /// Schema version for migration.
+    pub schema_version: u32,
     pub library_collection: LibraryCollection,
     pub favorite_instrument_ids: Vec<String>,
     pub recent_instrument_ids: Vec<String>,
@@ -21,6 +27,7 @@ pub struct AppState {
 impl Default for AppState {
     fn default() -> Self {
         Self {
+            schema_version: SCHEMA_VERSION,
             library_collection: LibraryCollection::new(),
             favorite_instrument_ids: Vec::new(),
             recent_instrument_ids: Vec::new(),
@@ -59,15 +66,34 @@ impl PersistenceManager {
         std::fs::write(&self.state_file, json)
     }
 
-    /// Load app state from disk.
+    /// Load app state from disk with migration support.
+    ///
+    /// If the saved state has an older schema version, it is migrated to the
+    /// current version. If the file is corrupted, an error is returned.
     pub fn load(&self) -> std::io::Result<AppState> {
         if !self.state_file.exists() {
             return Ok(AppState::default());
         }
         let json = std::fs::read_to_string(&self.state_file)?;
-        let state: AppState = serde_json::from_str(&json)
+        let mut state: AppState = serde_json::from_str(&json)
             .map_err(|e| std::io::Error::new(std::io::ErrorKind::Other, e.to_string()))?;
+        self.migrate(&mut state);
         Ok(state)
+    }
+
+    /// Migrate state to the current schema version.
+    fn migrate(&self, state: &mut AppState) {
+        match state.schema_version {
+            0 => {
+                // Version 0 had no schema_version field; defaults apply
+                state.schema_version = SCHEMA_VERSION;
+            }
+            v if v < SCHEMA_VERSION => {
+                // Future migrations go here
+                state.schema_version = SCHEMA_VERSION;
+            }
+            _ => {} // Already current or future version
+        }
     }
 
     /// Check if state file exists.
@@ -104,6 +130,7 @@ mod tests {
             state.favorite_instrument_ids
         );
         assert_eq!(loaded.window_size, state.window_size);
+        assert_eq!(loaded.schema_version, SCHEMA_VERSION);
 
         // Cleanup
         let _ = std::fs::remove_dir_all(&temp_dir);
@@ -120,6 +147,42 @@ mod tests {
         let state = pm.load().unwrap();
         assert!(state.library_dirs.is_empty());
         assert_eq!(state.theme_variant, "dark");
+        assert_eq!(state.schema_version, SCHEMA_VERSION);
+
+        let _ = std::fs::remove_dir_all(&temp_dir);
+    }
+
+    #[test]
+    fn persistence_manager_migrates_old_schema() {
+        let temp_dir = env::temp_dir().join("nexus_persistence_test_migrate");
+        let _ = std::fs::remove_dir_all(&temp_dir);
+        std::fs::create_dir_all(&temp_dir).unwrap();
+
+        let pm = PersistenceManager::new(temp_dir.clone());
+
+        // Write a state file with schema_version 0 (old format)
+        let old_state = r#"{"schema_version": 0, "library_collection": {"creators": [], "libraries": [], "categories": [], "instruments": []}, "favorite_instrument_ids": [], "recent_instrument_ids": [], "library_dirs": [], "window_size": null, "theme_variant": "dark"}"#;
+        std::fs::write(&pm.state_file, old_state).unwrap();
+
+        let loaded = pm.load().unwrap();
+        assert_eq!(loaded.schema_version, SCHEMA_VERSION);
+
+        let _ = std::fs::remove_dir_all(&temp_dir);
+    }
+
+    #[test]
+    fn persistence_manager_corrupted_file_returns_error() {
+        let temp_dir = env::temp_dir().join("nexus_persistence_test_corrupt");
+        let _ = std::fs::remove_dir_all(&temp_dir);
+        std::fs::create_dir_all(&temp_dir).unwrap();
+
+        let pm = PersistenceManager::new(temp_dir.clone());
+
+        // Write corrupted JSON
+        std::fs::write(&pm.state_file, "not valid json{{{").unwrap();
+
+        let result = pm.load();
+        assert!(result.is_err());
 
         let _ = std::fs::remove_dir_all(&temp_dir);
     }
