@@ -3,7 +3,7 @@
 //! Displays controllable parameters from instrument `cc_mappings` and
 //! `playback_params`. Changes are sent as MIDI CC to the instrument engine.
 
-use crate::ui::theme::{border_stroke, focused_stroke, Theme};
+use crate::ui::theme::Theme;
 use egui::Ui;
 use nexus_core::{CcMapping, PlaybackParameters};
 use nexus_instrument_engine::InstrumentEngine;
