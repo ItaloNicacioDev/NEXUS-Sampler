@@ -458,12 +458,10 @@ mod tests {
 
     #[test]
     fn midi_output_connection_state_default() {
-        assert!(
-            matches!(
-                MidiOutputConnectionState::Disconnected,
-                MidiOutputConnectionState::Disconnected
-            )
-        );
+        assert!(matches!(
+            MidiOutputConnectionState::Disconnected,
+            MidiOutputConnectionState::Disconnected
+        ));
     }
 }
 
@@ -510,8 +508,7 @@ impl Default for MidiOutputEngine {
 impl MidiOutputEngine {
     /// Creates a new MIDI output engine.
     pub fn new() -> Self {
-        let midi_out = midir::MidiOutput::new("NEXUS Sampler Output")
-            .ok();
+        let midi_out = midir::MidiOutput::new("NEXUS Sampler Output").ok();
         Self {
             midi_out,
             connection: None,
@@ -658,5 +655,3 @@ impl Drop for MidiOutputEngine {
         self.disconnect();
     }
 }
-
-
