@@ -31,7 +31,7 @@ impl ThemeVariant {
 ///
 /// Inspired by graphite, charcoal, and black-blue. Moderate contrast,
 /// professional aesthetic for music production software.
-#[derive(Debug, Clone, serde::Serialize, serde::Deserialize)]
+#[derive(Debug, Clone)]
 pub struct Theme {
     /// Variant (dark/light).
     pub variant: ThemeVariant,
@@ -88,11 +88,11 @@ pub struct Theme {
 /// Escala de espaçamento (em pixels).
 #[derive(Debug, Clone, Copy)]
 pub struct Spacing {
-    pub xs: f32, // 4
-    pub sm: f32, // 8
-    pub md: f32, // 12
-    pub lg: f32, // 16
-    pub xl: f32, // 24
+    pub xs: f32,  // 4
+    pub sm: f32,  // 8
+    pub md: f32,  // 12
+    pub lg: f32,  // 16
+    pub xl: f32,  // 24
     pub xxl: f32, // 32
 }
 
@@ -108,12 +108,12 @@ pub struct BorderRadius {
 /// Dimensões de controle.
 #[derive(Debug, Clone, Copy)]
 pub struct ControlDims {
-    pub button_height: f32,   // 28
-    pub input_height: f32,    // 24
-    pub slider_height: f32,   // 16
-    pub icon_size: f32,       // 16
-    pub keyboard_key_width: f32,   // 24
-    pub keyboard_key_height: f32,  // 110
+    pub button_height: f32,             // 28
+    pub input_height: f32,              // 24
+    pub slider_height: f32,             // 16
+    pub icon_size: f32,                 // 16
+    pub keyboard_key_width: f32,        // 24
+    pub keyboard_key_height: f32,       // 110
     pub keyboard_black_key_width: f32,  // 15
     pub keyboard_black_key_height: f32, // 70
 }
@@ -253,32 +253,22 @@ impl Theme {
         let mut style = (*ctx.style()).clone();
         style.visuals.panel_fill = self.bg_panel;
         style.visuals.window_fill = self.bg_main;
-        style.visuals.widgets.nonactive.bg_fill = self.bg_panel;
-        style.visuals.widgets.active.bg_fill = self.bg_active;
-        style.visuals.widgets.hovered.bg_fill = self.bg_hover;
-        style.visuals.widgets.inactive.bg_fill = self.bg_panel;
-        style.visuals.widgets.inactive.fg_color = self.text_secondary;
-        style.visuals.widgets.nonactive.fg_color = self.text_primary;
-        style.visuals.widgets.active.fg_color = self.text_primary;
-        style.visuals.widgets.hovered.fg_color = self.text_primary;
         style.visuals.selection.bg_fill = self.accent;
-        style.visuals.selection.stroke = self.focused_stroke();
         style.visuals.hyperlink_color = self.accent;
-        style.visuals.faint_bg_color = self.bg_surface;
-        style.visuals.extreme_bg_color = self.bg_main;
-        style.visuals.code_bg_color = self.bg_surface;
-        style.visuals.warn_bg_color = self.warning;
-        style.visuals.error_bg_color = self.error;
-        style.visuals.window_stroke = self.border_stroke();
-        style.visuals.window_corner_radius = egui::CornerRadius::same(4.0);
-        style.visuals.window_shadow = egui::epaint::Shadow {
-            extrusion: 8.0,
-            color: Color32::from_rgb(0, 0, 0).linear_multiply(0.4),
-        };
         style.spacing.button_padding = egui::Vec2::splat(8.0);
         style.spacing.item_spacing = egui::Vec2::new(8.0, 4.0);
-        style.spacing.window_margin = egui::Vec2::splat(8.0);
+        style.spacing.window_margin = egui::Vec2::splat(8.0).into();
         ctx.set_style(style);
+    }
+
+    /// Traço de borda padrão.
+    pub fn border_stroke(&self) -> Stroke {
+        Stroke::new(1.0, self.border)
+    }
+
+    /// Traço de borda para elemento focado.
+    pub fn focused_stroke(&self) -> Stroke {
+        Stroke::new(1.5, self.border_focused)
     }
 }
 
