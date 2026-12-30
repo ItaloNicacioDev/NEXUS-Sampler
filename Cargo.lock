@@ -2523,12 +2523,15 @@ dependencies = [
  "nexus-dsp-engine",
  "nexus-effects-engine",
  "nexus-format-readers",
+ "nexus-instrument-engine",
  "nexus-library-manager",
  "nexus-midi-engine",
  "nexus-routing-engine",
  "nexus-sample-engine",
  "nexus-settings",
  "rfd",
+ "serde",
+ "serde_json",
 ]
 
 [[package]]
