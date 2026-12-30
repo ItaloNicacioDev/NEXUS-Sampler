@@ -102,7 +102,7 @@ impl KeyColorMapper {
     pub fn color_for_category(category: KeyColorCategory, theme: &Theme) -> egui::Color32 {
         match category {
             KeyColorCategory::OutOfRange => theme.key_out_of_range,
-            KeyColorCategory::Playable => theme.key_playable,
+            KeyColorCategory::Playable => theme.key_white,
             KeyColorCategory::Keyswitch => theme.key_keyswitch,
             KeyColorCategory::Special => theme.key_special,
             KeyColorCategory::Selected => theme.key_selected,
