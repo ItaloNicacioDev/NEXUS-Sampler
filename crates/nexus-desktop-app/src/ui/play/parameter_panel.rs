@@ -4,6 +4,7 @@
 //! `playback_params`, plus ADSR envelope from `envelopes`.
 //! Changes are sent as MIDI CC to the instrument engine.
 
+use crate::ui::play::knob::Knob;
 use crate::ui::theme::Theme;
 use egui::Ui;
 use nexus_core::{CcMapping, EnvelopeDefinition, PlaybackParameters};
@@ -18,6 +19,8 @@ pub struct ControllableParameter {
     pub min: f32,
     pub max: f32,
     pub kind: ParameterKind,
+    /// Interactive knob (owns the drag state between frames).
+    pub knob: Knob,
 }
 
 /// Kind of parameter for display.
@@ -59,84 +62,111 @@ impl ParameterPanel {
     pub fn from_instrument(&mut self, def: &nexus_core::InstrumentDefinition) {
         self.parameters.clear();
 
+        let mut push = |params: &mut Vec<ControllableParameter>,
+                        name: String,
+                        value: f32,
+                        min: f32,
+                        max: f32,
+                        kind: ParameterKind| {
+            let default = (min + max) / 2.0;
+            params.push(ControllableParameter {
+                knob: Knob::new(&name, value, min, max, default),
+                name,
+                value,
+                min,
+                max,
+                kind,
+            });
+        };
+
         // Global playback parameters
-        self.parameters.push(ControllableParameter {
-            name: "Volume".to_string(),
-            value: def.playback_params.volume,
-            min: 0.0,
-            max: 2.0,
-            kind: ParameterKind::Volume,
-        });
-        self.parameters.push(ControllableParameter {
-            name: "Pan".to_string(),
-            value: def.playback_params.pan,
-            min: -1.0,
-            max: 1.0,
-            kind: ParameterKind::Pan,
-        });
-        self.parameters.push(ControllableParameter {
-            name: "Transpose".to_string(),
-            value: def.playback_params.transpose as f32,
-            min: -48.0,
-            max: 48.0,
-            kind: ParameterKind::Transpose,
-        });
-        self.parameters.push(ControllableParameter {
-            name: "Tune".to_string(),
-            value: def.playback_params.tune,
-            min: -100.0,
-            max: 100.0,
-            kind: ParameterKind::Tune,
-        });
-        self.parameters.push(ControllableParameter {
-            name: "Polyphony".to_string(),
-            value: def.playback_params.polyphony as f32,
-            min: 1.0,
-            max: 256.0,
-            kind: ParameterKind::Polyphony,
-        });
+        push(
+            &mut self.parameters,
+            "Volume".to_string(),
+            def.playback_params.volume,
+            0.0,
+            2.0,
+            ParameterKind::Volume,
+        );
+        push(
+            &mut self.parameters,
+            "Pan".to_string(),
+            def.playback_params.pan,
+            -1.0,
+            1.0,
+            ParameterKind::Pan,
+        );
+        push(
+            &mut self.parameters,
+            "Transpose".to_string(),
+            def.playback_params.transpose as f32,
+            -48.0,
+            48.0,
+            ParameterKind::Transpose,
+        );
+        push(
+            &mut self.parameters,
+            "Tune".to_string(),
+            def.playback_params.tune,
+            -100.0,
+            100.0,
+            ParameterKind::Tune,
+        );
+        push(
+            &mut self.parameters,
+            "Polyphony".to_string(),
+            def.playback_params.polyphony as f32,
+            1.0,
+            256.0,
+            ParameterKind::Polyphony,
+        );
 
         // ADSR envelope from first envelope definition (if any)
         if let Some(env) = def.envelopes.first() {
-            self.parameters.push(ControllableParameter {
-                name: "Attack".to_string(),
-                value: env.attack_secs,
-                min: 0.0,
-                max: 10.0,
-                kind: ParameterKind::Attack,
-            });
-            self.parameters.push(ControllableParameter {
-                name: "Decay".to_string(),
-                value: env.decay_secs,
-                min: 0.0,
-                max: 10.0,
-                kind: ParameterKind::Decay,
-            });
-            self.parameters.push(ControllableParameter {
-                name: "Sustain".to_string(),
-                value: env.sustain_level,
-                min: 0.0,
-                max: 1.0,
-                kind: ParameterKind::Sustain,
-            });
-            self.parameters.push(ControllableParameter {
-                name: "Release".to_string(),
-                value: env.release_secs,
-                min: 0.0,
-                max: 10.0,
-                kind: ParameterKind::Release,
-            });
+            push(
+                &mut self.parameters,
+                "Attack".to_string(),
+                env.attack_secs,
+                0.0,
+                10.0,
+                ParameterKind::Attack,
+            );
+            push(
+                &mut self.parameters,
+                "Decay".to_string(),
+                env.decay_secs,
+                0.0,
+                10.0,
+                ParameterKind::Decay,
+            );
+            push(
+                &mut self.parameters,
+                "Sustain".to_string(),
+                env.sustain_level,
+                0.0,
+                1.0,
+                ParameterKind::Sustain,
+            );
+            push(
+                &mut self.parameters,
+                "Release".to_string(),
+                env.release_secs,
+                0.0,
+                10.0,
+                ParameterKind::Release,
+            );
         }
 
         // CC-mapped parameters
         for cc in &def.cc_mappings {
-            self.parameters.push(ControllableParameter {
-                name: cc.parameter_name.clone(),
-                value: (cc.min_value + cc.max_value) / 2.0,
-                min: cc.min_value,
-                max: cc.max_value,
-                kind: ParameterKind::Cc(cc.cc_number),
-            });
+            push(
+                &mut self.parameters,
+                cc.parameter_name.clone(),
+                (cc.min_value + cc.max_value) / 2.0,
+                cc.min_value,
+                cc.max_value,
+                ParameterKind::Cc(cc.cc_number),
+            );
         }
     }
 
