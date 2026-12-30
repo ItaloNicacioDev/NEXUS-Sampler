@@ -1,6 +1,6 @@
 //! Navigation shell: two-tab system (PLAY / BIBLIOTECA) with state preservation.
 
-use crate::ui::theme::{border_stroke, focused_stroke, Theme};
+use crate::ui::theme::Theme;
 use egui::{Frame, Response, Ui};
 
 /// The two main application tabs.
@@ -73,7 +73,7 @@ impl Navigation {
     ) {
         Frame::none()
             .inner_margin(12.0)
-            .stroke(border_stroke(theme))
+            .stroke(theme.border_stroke())
             .fill(theme.bg_panel)
             .show(ui, |ui| {
                 add_contents(ui);
