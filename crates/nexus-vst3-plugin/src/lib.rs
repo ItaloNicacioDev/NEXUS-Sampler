@@ -14,6 +14,7 @@
 pub mod vst3_editor;
 pub mod vst3_ffi;
 mod vst3_plugin;
+pub use vst3_plugin::StereoBus;
 
 use crate::vst3_plugin::{NexusController, NexusProcessor};
 use nexus_audio_engine::AudioEngineConfig;
@@ -270,6 +271,8 @@ pub struct PluginInstance {
     /// Pré-alocado: buffers para processamento estéreo sem alocação
     left_buffer: Vec<Sample>,
     right_buffer: Vec<Sample>,
+    /// Output buses (index 0 is main bus)
+    pub output_buses: Vec<StereoBus>,
     /// Contador de ref para factory
     ref_count: AtomicU32,
     /// Controle de ativação
@@ -296,6 +299,8 @@ impl PluginInstance {
             current_articulation: std::sync::Mutex::new(None),
             left_buffer: vec![0.0; buffer_size],
             right_buffer: vec![0.0; buffer_size],
+            output_buses: vec![StereoBus::new("Main", buffer_size)],
+
             ref_count: AtomicU32::new(1),
             is_active: AtomicBool::new(false),
             current_sample_rate: AtomicU32::new(sample_rate),
