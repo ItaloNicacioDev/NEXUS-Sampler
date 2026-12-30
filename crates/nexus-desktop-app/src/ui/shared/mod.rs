@@ -1,0 +1,5 @@
+//! Shared UI components used across PLAY and BIBLIOTECA tabs.
+
+pub mod button;
+pub mod group;
+pub mod label;
