@@ -146,6 +146,32 @@ pub struct IEditController {
     pub vtable: *const IEditControllerVtbl,
 }
 
+/// IPlugView vtable (VST3 editor view interface).
+#[repr(C)]
+pub struct IPlugViewVtbl {
+    pub plugin_base: *const IPluginBaseVtbl,
+    pub setSize: unsafe extern "C" fn(*mut c_void, f64, f64) -> Tresult,
+    pub getSize: unsafe extern "C" fn(*mut c_void, *mut f64, *mut f64) -> Tresult,
+    pub canResize: unsafe extern "C" fn(*mut c_void) -> Tribool,
+    pub checkSizeConstraint: unsafe extern "C" fn(*mut c_void, *mut f64, *mut f64) -> Tresult,
+    pub onWheel: unsafe extern "C" fn(*mut c_void, f32) -> Tresult,
+    pub onKeyDown: unsafe extern "C" fn(*mut c_void, i32) -> Tresult,
+    pub onKeyUp: unsafe extern "C" fn(*mut c_void, i32) -> Tresult,
+    pub getPlatformType: unsafe extern "C" fn(*mut c_void) -> i32,
+    pub onPlatformMessage: unsafe extern "C" fn(*mut c_void, i32, *mut c_void, *mut i32) -> Tresult,
+    pub setStale: unsafe extern "C" fn(*mut c_void, Tribool) -> Tresult,
+    pub collectDirtyRects: unsafe extern "C" fn(*mut c_void, *mut c_void) -> Tresult,
+}
+
+unsafe impl Sync for IPlugViewVtbl {}
+unsafe impl Send for IPlugViewVtbl {}
+
+/// IPlugView interface.
+#[repr(C)]
+pub struct IPlugView {
+    pub vtable: *const IPlugViewVtbl,
+}
+
 /// IPluginFactory vtable (inherits FUnknown via pointer).
 #[repr(C)]
 pub struct IPluginFactoryVtbl {
