@@ -144,3 +144,5 @@ node_modules/
 
 # Fim do .gitignore
 build_vst3.ps1
+tasks/plan.md
+tasks/todo.md
