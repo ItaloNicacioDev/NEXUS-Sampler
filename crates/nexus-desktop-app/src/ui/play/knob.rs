@@ -41,19 +41,20 @@ impl Knob {
         let center = egui::Vec2::splat(size / 2.0);
         let radius = size / 2.0 - 4.0;
 
-        let response = ui.add(egui::WidgetInfo::new()).on_hover_ui(|ui| {
+        let response = ui.add(egui::Label::new("")).on_hover_ui(|ui| {
             ui.label(format!("{}: {:.2}", self.name, self.value));
         });
 
-        let (rect, response) = ui.allocate_rect(
+        let response = ui.allocate_rect(
             egui::Rect::from_center_size(ui.cursor().min, egui::Vec2::splat(size)),
             egui::Sense::click_and_drag(),
         );
+        let rect = response.rect;
 
         // Handle mouse interaction
         if response.hovered() {
             self.is_hovered = true;
-            ui.ctx().set_cursor_icon(egui::CursorIcon::Hand);
+            ui.ctx().set_cursor_icon(egui::CursorIcon::PointingHand);
         } else {
             self.is_hovered = false;
         }
@@ -96,17 +97,6 @@ impl Knob {
         };
         ui.painter().rect_filled(rect, 4.0, bg_color);
         ui.painter().rect_stroke(rect, 4.0, egui::Stroke::new(1.0, theme.border));
-
-        // Draw value arc (from -90 degrees to +90 degrees)
-        let normalized = (self.value - self.min) / (self.max - self.min);
-        let angle_start = -90.0f32.to_radians();
-        let angle_end = angle_start + normalized * std::f32::consts::PI;
-        ui.painter().arc(
-            center_pos,
-            radius - 2.0,
-            angle_start..angle_end,
-            egui::Stroke::new(3.0, theme.accent),
-        );
 
         // Draw center dot
         ui.painter().circle_filled(center_pos, 3.0, theme.accent);
