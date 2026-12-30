@@ -3,21 +3,38 @@
 //! egui-based UI with CPAL audio backend, native file dialog (rfd),
 //! and real MIDI input (midir). All audio thread communication uses
 //! lock-free channels to avoid blocking the real-time thread.
-
-#![warn(missing_docs)]
+//!
+//! Phase 2.4.7: Professional UI with PLAY and BIBLIOTECA tabs,
+//! colored MIDI keyboard, hierarchical instrument browser, and
+//! async instrument loading integrated with nexus-instrument-engine.
 
 use cpal::traits::{DeviceTrait, HostTrait, StreamTrait};
 use crossbeam_channel::Sender;
 use egui::Context;
 use nexus_audio_engine::AudioEngine;
-use nexus_core::{MidiMessage, Sample};
+use nexus_core::MidiMessage;
 use nexus_midi_engine::MidiEngine;
 use nexus_sample_engine::{AudioCommand, MemoryBudget, SampleEngine};
 use nexus_settings::Settings;
 use rfd::FileDialog;
 
+pub mod ui;
+
+use crate::ui::navigation::{AppTab, Navigation};
+use crate::ui::play::{
+    articulation_view::ArticulationView, instrument_view::InstrumentView,
+    key_switch_visualizer::KeySwitchVisualizer, midi_keyboard::MidiKeyboard,
+    midi_visualizer::MidiVisualizer, parameter_panel::ParameterPanel,
+};
+use crate::ui::services::{
+    instrument_loader::InstrumentLoaderService, library_manager::LibraryManager,
+    persistence::PersistenceManager,
+};
+use crate::ui::theme::Theme;
+
 /// Desktop application with real-time audio and MIDI.
 pub struct DesktopApp {
+    // Audio / MIDI (existing)
     audio_engine: AudioEngine,
     settings: Settings,
     is_audio_running: bool,
@@ -27,10 +44,37 @@ pub struct DesktopApp {
     available_midi_ports: Vec<String>,
     selected_midi_port: Option<String>,
     loaded_instrument: Option<String>,
+
+    // Phase 2.4.7: UI state
+    theme: Theme,
+    navigation: Navigation,
+    loader: InstrumentLoaderService,
+    library_manager: LibraryManager,
+    library_browser: crate::ui::library::library_browser::LibraryBrowser,
+    persistence: PersistenceManager,
+
+    // PLAY tab components
+    instrument_view: InstrumentView,
+    parameter_panel: ParameterPanel,
+    articulation_view: ArticulationView,
+    midi_keyboard: MidiKeyboard,
+    midi_visualizer: MidiVisualizer,
+    key_switch_visualizer: KeySwitchVisualizer,
+
+    // Library tab state
+    search_filter: crate::ui::library::search_filter::SearchFilter,
+    favorites_recents: crate::ui::library::favorites::FavoritesRecents,
+    manage_dialog: crate::ui::library::manage_dialog::ManageDialog,
 }
 
 impl DesktopApp {
     pub fn new() -> Self {
+        let config_dir = std::env::temp_dir().join("nexus-sampler");
+        let persistence = PersistenceManager::new(config_dir.clone());
+
+        // Load saved state if available
+        let _app_state = persistence.load().unwrap_or_default();
+
         Self {
             audio_engine: AudioEngine::default(),
             settings: Settings::default(),
@@ -41,11 +85,28 @@ impl DesktopApp {
             available_midi_ports: Vec::new(),
             selected_midi_port: None,
             loaded_instrument: None,
+
+            theme: Theme::default(),
+            navigation: Navigation::new(),
+            loader: InstrumentLoaderService::new(),
+            library_manager: LibraryManager::new(),
+            library_browser: crate::ui::library::library_browser::LibraryBrowser::new(),
+            persistence,
+
+            instrument_view: InstrumentView::new(),
+            parameter_panel: ParameterPanel::new(),
+            articulation_view: ArticulationView::new(),
+            midi_keyboard: MidiKeyboard::new(),
+            midi_visualizer: MidiVisualizer::new(),
+            key_switch_visualizer: KeySwitchVisualizer::new(),
+
+            search_filter: crate::ui::library::search_filter::SearchFilter::new(),
+            favorites_recents: crate::ui::library::favorites::FavoritesRecents::new(),
+            manage_dialog: crate::ui::library::manage_dialog::ManageDialog::new(),
         }
     }
 
     /// Initialize audio output with CPAL.
-    /// Creates a SampleEngine and command channel, moves them into the audio callback.
     pub fn init_audio(&mut self) -> Result<(), Box<dyn std::error::Error>> {
         let host = cpal::default_host();
         let device = host
@@ -60,27 +121,16 @@ impl DesktopApp {
             cpal::SupportedBufferSize::Unknown => 512,
         };
 
-        // Pré-aloca buffer mono para evitar alocação na thread de áudio.
         let mut mono_buffer = vec![0.0f32; buffer_size as usize];
 
-        // Create command channel for lock-free UI -> audio communication
         let (command_tx, command_rx) = crossbeam_channel::unbounded::<AudioCommand>();
-
-        // Create MIDI channel for MIDI input -> audio thread
         let (midi_tx, midi_rx) = crossbeam_channel::unbounded::<MidiMessage>();
 
-        // Initialize MIDI engine
         let mut midi_engine = MidiEngine::new(midi_tx);
         midi_engine.start();
 
-        // Initialize sample engine (moved into the audio callback closure)
-        let mut se = SampleEngine::new(
-            sample_rate,
-            64, // 64 voices
-            MemoryBudget::default(),
-        );
+        let mut se = SampleEngine::new(sample_rate, 64, MemoryBudget::default());
 
-        // Store midi_engine and command_tx in self before moving into closure
         self.midi_engine = Some(midi_engine);
         self.command_tx = Some(command_tx);
 
@@ -93,7 +143,6 @@ impl DesktopApp {
                 let frames = data.len() / channels_for_closure;
                 let mono_len = frames.min(mono_slice.len());
 
-                // Drain all pending MIDI messages (non-blocking)
                 loop {
                     match midi_rx.try_recv() {
                         Ok(msg) => {
@@ -103,17 +152,14 @@ impl DesktopApp {
                     }
                 }
 
-                // Process commands first (lock-free try_recv - NÃO bloqueia)
                 se.process_audio_commands(&command_rx);
 
-                // Process audio into pre-allocated mono buffer (sem alocação)
                 let mono_slice = &mut mono_slice[..mono_len];
                 for s in mono_slice.iter_mut() {
                     *s = 0.0;
                 }
                 se.process(mono_slice);
 
-                // Mix mono to interleaved output
                 let vol = 1.0f32;
                 for i in 0..mono_len {
                     let mixed = mono_slice[i] * vol;
@@ -180,11 +226,23 @@ impl DesktopApp {
             velocity,
             channel,
         });
+        self.midi_keyboard.note_on(note);
+        self.midi_visualizer.process_message(&MidiMessage::NoteOn {
+            note,
+            velocity,
+            channel,
+        });
     }
 
     /// Send a MIDI note off message to the audio thread.
     pub fn midi_note_off(&mut self, note: u8, channel: u8) {
         self.send_command(AudioCommand::NoteOff { note, channel });
+        self.midi_keyboard.note_off(note);
+        self.midi_visualizer.process_message(&MidiMessage::NoteOff {
+            note,
+            velocity: 0,
+            channel,
+        });
     }
 
     /// Initialize MIDI input and list available ports.
@@ -232,6 +290,178 @@ impl DesktopApp {
     pub fn selected_midi_port(&self) -> Option<&str> {
         self.selected_midi_port.as_deref()
     }
+
+    /// Poll the instrument loader for async load completion.
+    fn poll_loader(&mut self) {
+        self.loader.poll();
+        match self.loader.state() {
+            crate::ui::services::instrument_loader::LoaderServiceState::Loaded(id) => {
+                if let Some(def) = self.loader.engine().get_instrument(*id) {
+                    self.instrument_view.set_instrument((*def).clone());
+                    self.loaded_instrument = Some(def.name.clone());
+                    // Update keyboard from instrument zones
+                    let zones: Vec<nexus_instrument_engine::MappedZone> = def
+                        .zones
+                        .iter()
+                        .map(|z| nexus_instrument_engine::MappedZone {
+                            lokey: z.lokey,
+                            hikey: z.hikey,
+                            lovel: z.lovel,
+                            hivel: z.hivel,
+                            pitch_keycenter: z.pitch_keycenter,
+                            sample_path: std::path::PathBuf::from(&z.sample_path),
+                            sample_offset_frames: z.sample_offset_frames,
+                            sample_length_frames: z.sample_length_frames,
+                            loop_start: z.loop_start,
+                            loop_end: z.loop_end,
+                            articulation: z.articulation.clone(),
+                            round_robin_group: z.round_robin_group.clone(),
+                            keyswitch_note: z.keyswitch_note,
+                        })
+                        .collect();
+                    let ks_notes: Vec<nexus_core::NoteNumber> =
+                        def.keyswitches.iter().map(|k| k.note).collect();
+                    let note_range = if !zones.is_empty() {
+                        let min = zones.iter().map(|z| z.lokey).min().unwrap_or(0);
+                        let max = zones.iter().map(|z| z.hikey).max().unwrap_or(127);
+                        (min, max)
+                    } else {
+                        (0, 127)
+                    };
+                    self.midi_keyboard
+                        .from_instrument(&zones, &ks_notes, note_range);
+                    self.parameter_panel.from_instrument(&def);
+                }
+            }
+            crate::ui::services::instrument_loader::LoaderServiceState::Failed(_, msg) => {
+                self.instrument_view
+                    .set_load_state(nexus_instrument_engine::InstrumentLoadState::Failed);
+                eprintln!("Instrument load failed: {}", msg);
+            }
+            _ => {}
+        }
+    }
+
+    /// Load an instrument asynchronously from a path.
+    pub fn load_instrument_async(&mut self, path: std::path::PathBuf) {
+        self.loader.load_instrument_async(path);
+    }
+
+    /// Render the PLAY tab.
+    fn show_play_tab(&mut self, ui: &mut egui::Ui) {
+        let first_id = self.loader.engine().list_instruments().first().copied();
+
+        ui.horizontal(|ui| {
+            // Left column: instrument view + keyboard
+            ui.vertical(|ui| {
+                self.instrument_view.show(ui, &self.theme);
+                ui.separator();
+
+                if let Some(id) = first_id {
+                    self.articulation_view
+                        .show(ui, &self.theme, &self.loader.engine(), id);
+                } else {
+                    ui.label(
+                        egui::RichText::new("No instrument loaded")
+                            .color(self.theme.text_secondary),
+                    );
+                }
+                ui.separator();
+
+                if let Some(id) = first_id {
+                    self.midi_keyboard
+                        .show(ui, &self.theme, &self.loader.engine(), id);
+                }
+            });
+
+            ui.separator();
+
+            // Right column: parameters + MIDI visualizer
+            ui.vertical(|ui| {
+                if let Some(id) = first_id {
+                    self.parameter_panel
+                        .show(ui, &self.theme, &self.loader.engine(), id);
+                } else {
+                    ui.label(
+                        egui::RichText::new("No instrument loaded")
+                            .color(self.theme.text_secondary),
+                    );
+                }
+                ui.separator();
+
+                self.midi_visualizer.show(ui, &self.theme);
+                ui.separator();
+                self.key_switch_visualizer.show(ui, &self.theme);
+            });
+        });
+
+        // Loader status
+        match self.loader.state() {
+            crate::ui::services::instrument_loader::LoaderServiceState::Loading(_) => {
+                ui.label(
+                    egui::RichText::new("Carregando instrumento...")
+                        .color(self.theme.text_secondary),
+                );
+                if let Some(p) = self.loader.progress() {
+                    ui.add(egui::ProgressBar::new(p));
+                }
+            }
+            crate::ui::services::instrument_loader::LoaderServiceState::Failed(_, msg) => {
+                ui.colored_label(self.theme.error, format!("Erro ao carregar: {}", msg));
+                if ui.button("Limpar erro").clicked() {
+                    self.loader.clear_error();
+                }
+            }
+            _ => {}
+        }
+    }
+
+    /// Render the BIBLIOTECA tab.
+    fn show_biblioteca_tab(&mut self, ui: &mut egui::Ui) {
+        ui.horizontal(|ui| {
+            // Left: browser
+            ui.vertical(|ui| {
+                self.search_filter.show(ui, &self.theme);
+                ui.separator();
+                self.library_browser.show(ui, &self.theme);
+            });
+
+            ui.separator();
+
+            // Right: instrument list + favorites/recents
+            ui.vertical(|ui| {
+                self.instrument_list_panel(ui);
+                ui.separator();
+                self.favorites_recents.show(ui, &self.theme);
+            });
+        });
+    }
+
+    /// Instrument list panel within the BIBLIOTECA tab.
+    fn instrument_list_panel(&mut self, ui: &mut egui::Ui) {
+        let instruments: Vec<crate::ui::library::models::BrowserInstrument> = self
+            .library_manager
+            .collection
+            .instruments
+            .iter()
+            .cloned()
+            .collect();
+        let mut list = crate::ui::library::instrument_list::InstrumentList::new();
+        list.set_instruments(instruments);
+        if let Some(id) = list.show(ui, &self.theme) {
+            if let Some(inst) = self
+                .library_manager
+                .collection
+                .instruments
+                .iter()
+                .find(|i| i.id == id)
+            {
+                let path = inst.file_path.clone();
+                self.load_instrument_async(path);
+                self.favorites_recents.add_recent(id);
+            }
+        }
+    }
 }
 
 impl Default for DesktopApp {
@@ -242,93 +472,44 @@ impl Default for DesktopApp {
 
 impl eframe::App for DesktopApp {
     fn update(&mut self, ctx: &Context, _frame: &mut eframe::Frame) {
-        egui::CentralPanel::default().show(ctx, |ui| {
-            ui.heading("NEXUS Sampler");
-            ui.separator();
+        // Poll async loader
+        self.poll_loader();
 
-            ui.group(|ui| {
-                ui.heading("Audio");
-                ui.label(format!("Sample rate: {}", self.settings.sample_rate));
-                ui.label(format!("Buffer size: {}", self.settings.buffer_size));
-                ui.label(format!("Audio running: {}", self.is_audio_running));
+        // Top menu bar with tabs
+        egui::TopBottomPanel::top("top_panel").show(ctx, |ui| {
+            ui.horizontal(|ui| {
+                ui.heading(egui::RichText::new("NEXUS Sampler").strong());
+                ui.separator();
 
-                if ui.button("Init Audio").clicked() {
-                    if let Err(e) = self.init_audio() {
-                        ui.colored_label(egui::Color32::RED, format!("Error: {}", e));
-                    }
-                }
-            });
+                let tab_changed = self.navigation.show_tab_bar(ui, &self.theme);
+                let _ = tab_changed;
 
-            ui.group(|ui| {
-                ui.heading("Instrument");
-                let loaded = self.loaded_instrument().map(|s| s.to_string());
-
-                if ui.button("Load WAV File").clicked() {
-                    if let Err(e) = self.load_instrument_dialog() {
-                        ui.colored_label(egui::Color32::RED, format!("Error: {}", e));
-                    }
-                }
-
-                if let Some(inst) = loaded {
-                    ui.label(format!("Loaded: {}", inst));
-                }
-
-                if ui.button("Play Test Note (C4)").clicked() {
-                    self.midi_note_on(60, 100, 0);
-                }
-                if ui.button("Stop Note (C4)").clicked() {
-                    self.midi_note_off(60, 0);
-                }
-            });
-
-            ui.group(|ui| {
-                ui.heading("MIDI Input");
-                if ui.button("Scan MIDI Ports").clicked() {
-                    if let Err(e) = self.init_midi() {
-                        ui.colored_label(egui::Color32::RED, format!("MIDI Error: {}", e));
-                    } else {
-                        ui.colored_label(egui::Color32::GREEN, "MIDI ports scanned");
-                    }
-                }
-
-                let selected_port = self.selected_midi_port().map(|s| s.to_string());
-                let midi_ports: Vec<String> = self.midi_ports().to_vec();
-
-                let selected_display = selected_port.as_deref().unwrap_or("None").to_string();
-
-                egui::ComboBox::from_label("Select Port")
-                    .selected_text(selected_display)
-                    .show_ui(ui, |ui| {
-                        for (i, port) in midi_ports.iter().enumerate() {
-                            let is_selected = selected_port.as_deref() == Some(port);
-                            if ui.selectable_label(is_selected, port).clicked() {
-                                let port_clone = port.clone();
-                                if let Err(e) = self.connect_midi_port(i) {
-                                    ui.colored_label(
-                                        egui::Color32::RED,
-                                        format!("Error connecting to {}: {}", port_clone, e),
-                                    );
-                                }
-                            }
+                ui.with_layout(egui::Layout::right_to_left(egui::Align::Center), |ui| {
+                    if self.manage_dialog.open {
+                        if ui.button("Fechar Gerenciador").clicked() {
+                            self.manage_dialog.open = false;
                         }
-                    });
-
-                if let Some(port) = self.selected_midi_port() {
-                    ui.label(format!("Connected: {}", port));
-                }
-            });
-
-            ui.group(|ui| {
-                ui.heading("Status");
-                ui.label("Phase 1.5: Core engine stabilized");
-                ui.label("WAV reader: Symphonia/hound");
-                ui.label("Sample engine: Voices + cache + memory");
-                ui.label("Audio thread: Lock-free command channel, no allocations");
-                ui.label("MIDI: midir (Note On/Off, CC, Pitch Bend)");
+                    } else {
+                        if ui.button("Gerenciar Bibliotecas").clicked() {
+                            self.manage_dialog.open = true;
+                        }
+                    }
+                });
             });
         });
 
-        // Request repaint for audio metering
+        // Main content area split into two tabs
+        egui::CentralPanel::default().show(ctx, |ui| match self.navigation.active_tab {
+            AppTab::Play => self.show_play_tab(ui),
+            AppTab::Biblioteca => self.show_biblioteca_tab(ui),
+        });
+
+        // Manage dialog
+        if self.manage_dialog.open {
+            self.manage_dialog.show(ctx, &self.theme);
+        }
+
+        // Request repaint for audio metering and keyboard visual updates
         ctx.request_repaint_after(std::time::Duration::from_millis(30));
     }
 }
@@ -342,5 +523,6 @@ mod tests {
         let app = DesktopApp::new();
         assert!(!app.is_audio_running);
         assert!(app.command_tx.is_none());
+        assert!(matches!(app.navigation.active_tab, AppTab::Play));
     }
 }
