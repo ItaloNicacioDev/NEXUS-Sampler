@@ -53,13 +53,11 @@ pub struct MidiEngine {
 
 impl MidiEngine {
     /// Creates a new MIDI engine with the given message sender.
-    /// The MIDI input is created but no port is connected.
-    /// The caller owns the receiver end of the channel and is responsible
-    /// for draining messages (e.g., from the audio thread).
+    /// The MIDI input is created lazily on first connect/scan to avoid
+    /// opening Windows MIDI handles during tests or when no device is needed.
     pub fn new(sender: Sender<MidiMessage>) -> Self {
-        let midi_in = MidiInput::new("NEXUS Sampler").expect("Failed to create MIDI input");
         Self {
-            midi_in: Some(midi_in),
+            midi_in: None,
             connection: None,
             sender,
             available_ports: Vec::new(),
@@ -101,17 +99,33 @@ impl MidiEngine {
     /// Scans for available MIDI input ports and updates the internal list.
     /// Call this before presenting ports to the user.
     pub fn scan_ports(&mut self) {
-        if let Some(ref midi_in) = self.midi_in {
-            let port_infos: Vec<(usize, String)> = midi_in
-                .ports()
-                .iter()
-                .enumerate()
-                .filter_map(|(i, p)| midi_in.port_name(p).ok().map(|name| (i, name)))
-                .collect();
-            self.available_ports = port_infos
-                .into_iter()
-                .map(|(index, name)| MidiPortInfo { index, name })
-                .collect();
+        // Lazily create MidiInput if needed for port enumeration.
+        // Track whether we created it lazily so we can drop it after scanning.
+        let was_none = self.midi_in.is_none();
+        let midi_in = match self.midi_in.take() {
+            Some(m) => m,
+            None => match MidiInput::new("NEXUS Sampler") {
+                Ok(m) => m,
+                Err(_) => return,
+            },
+        };
+
+        let port_infos: Vec<(usize, String)> = midi_in
+            .ports()
+            .iter()
+            .enumerate()
+            .filter_map(|(i, p)| midi_in.port_name(p).ok().map(|name| (i, name)))
+            .collect();
+        self.available_ports = port_infos
+            .into_iter()
+            .map(|(index, name)| MidiPortInfo { index, name })
+            .collect();
+
+        // If we created MidiInput lazily, drop it now. Otherwise store it back.
+        if was_none {
+            drop(midi_in);
+        } else {
+            self.midi_in = Some(midi_in);
         }
     }
 
@@ -148,11 +162,14 @@ impl MidiEngine {
         // Disconnect any existing connection
         self.disconnect();
 
-        // Take the MidiInput out of the Option (connect consumes it)
-        let midi_in = self
-            .midi_in
-            .take()
-            .ok_or_else(|| "MIDI input already consumed".to_string())?;
+        // Lazily create MidiInput if needed, then take it (connect consumes it)
+        let midi_in = match self.midi_in.take() {
+            Some(m) => m,
+            None => match MidiInput::new("NEXUS Sampler") {
+                Ok(m) => m,
+                Err(e) => return Err(format!("Failed to create MIDI input: {}", e)),
+            },
+        };
 
         let ports = midi_in.ports();
         let port = ports
@@ -507,10 +524,11 @@ impl Default for MidiOutputEngine {
 
 impl MidiOutputEngine {
     /// Creates a new MIDI output engine.
+    /// The MIDI output is created lazily on first connect/scan to avoid
+    /// opening Windows MIDI handles during tests or when no device is needed.
     pub fn new() -> Self {
-        let midi_out = midir::MidiOutput::new("NEXUS Sampler Output").ok();
         Self {
-            midi_out,
+            midi_out: None,
             connection: None,
             available_ports: Vec::new(),
             selected_port_index: None,
@@ -530,17 +548,33 @@ impl MidiOutputEngine {
 
     /// Scans for available MIDI output ports.
     pub fn scan_ports(&mut self) {
-        if let Some(ref midi_out) = self.midi_out {
-            let port_infos: Vec<(usize, String)> = midi_out
-                .ports()
-                .iter()
-                .enumerate()
-                .filter_map(|(i, p)| midi_out.port_name(p).ok().map(|name| (i, name)))
-                .collect();
-            self.available_ports = port_infos
-                .into_iter()
-                .map(|(index, name)| MidiOutputPortInfo { index, name })
-                .collect();
+        // Lazily create MidiOutput if needed for port enumeration.
+        // Track whether we created it lazily so we can drop it after scanning.
+        let was_none = self.midi_out.is_none();
+        let midi_out = match self.midi_out.take() {
+            Some(m) => m,
+            None => match midir::MidiOutput::new("NEXUS Sampler Output") {
+                Ok(m) => m,
+                Err(_) => return,
+            },
+        };
+
+        let port_infos: Vec<(usize, String)> = midi_out
+            .ports()
+            .iter()
+            .enumerate()
+            .filter_map(|(i, p)| midi_out.port_name(p).ok().map(|name| (i, name)))
+            .collect();
+        self.available_ports = port_infos
+            .into_iter()
+            .map(|(index, name)| MidiOutputPortInfo { index, name })
+            .collect();
+
+        // If we created MidiOutput lazily, drop it now. Otherwise store it back.
+        if was_none {
+            drop(midi_out);
+        } else {
+            self.midi_out = Some(midi_out);
         }
     }
 
@@ -553,10 +587,14 @@ impl MidiOutputEngine {
     pub fn connect(&mut self, port_index: usize) -> Result<(), String> {
         self.disconnect();
 
-        let midi_out = self
-            .midi_out
-            .take()
-            .ok_or_else(|| "MIDI output already consumed".to_string())?;
+        // Lazily create MidiOutput if needed, then take it (connect consumes it)
+        let midi_out = match self.midi_out.take() {
+            Some(m) => m,
+            None => match midir::MidiOutput::new("NEXUS Sampler Output") {
+                Ok(m) => m,
+                Err(e) => return Err(format!("Failed to create MIDI output: {}", e)),
+            },
+        };
 
         let ports = midi_out.ports();
         let port = ports
@@ -582,10 +620,8 @@ impl MidiOutputEngine {
         self.connection = None;
         self.selected_port_index = None;
         self.state = MidiOutputConnectionState::Disconnected;
-        // Re-create MidiOutput for future connections
-        if self.midi_out.is_none() {
-            self.midi_out = midir::MidiOutput::new("NEXUS Sampler Output").ok();
-        }
+        // Note: midi_out is left as-is (may be None). It will be created
+        // lazily on next connect() or scan_ports() call.
     }
 
     /// Sends a Note On message.
