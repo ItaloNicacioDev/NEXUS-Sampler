@@ -16,8 +16,77 @@ use crate::vst3_ffi::{
     PClassInfo, ParamInfo, Tresult, Tribool, CATEGORY_INSTRUMENT, CLASS_ID_CONTROLLER,
     CLASS_ID_FACTORY, CLASS_ID_PROCESSOR,
 };
-use crate::{PluginInstance, PLUGIN_NAME, PLUGIN_VENDOR, PLUGIN_VERSION};
+use crate::{PluginInstance, PLUGIN_NAME, PLUGIN_VENDOR, PLUGIN_VERSION, Sample};
 use std::sync::atomic::{AtomicU32, Ordering};
+
+// ============================================================================
+// Stereo output bus
+// ============================================================================
+
+/// Stereo output bus with independent gain, mute, solo, and routing.
+///
+/// Each bus receives a copy of the processed audio and can be independently
+/// controlled. The main bus (index 0) is always the primary output.
+#[derive(Debug)]
+pub struct StereoBus {
+    /// Bus name for display in DAW
+    pub name: String,
+    /// Output gain (0.0 = silence, 1.0 = unity, >1.0 = boost)
+    pub gain: atomic_float::AtomicF32,
+    /// Mute the bus output
+    pub mute: atomic_float::AtomicF32, // 0.0 = off, 1.0 = on
+    /// Solo the bus (mutes all other buses)
+    pub solo: atomic_float::AtomicF32, // 0.0 = off, 1.0 = on
+    /// Route this bus to the main output (bus 0)
+    pub route_to_main: atomic_float::AtomicF32, // 0.0 = off, 1.0 = on
+    /// Pre-allocated buffer for this bus
+    buffer: Vec<Sample>,
+}
+
+impl StereoBus {
+    pub fn new(name: &str, buffer_size: usize) -> Self {
+        Self {
+            name: name.to_string(),
+            gain: atomic_float::AtomicF32::new(1.0),
+            mute: atomic_float::AtomicF32::new(0.0),
+            solo: atomic_float::AtomicF32::new(0.0),
+            route_to_main: atomic_float::AtomicF32::new(1.0),
+            buffer: vec![0.0; buffer_size],
+        }
+    }
+
+    pub fn gain_value(&self) -> f32 {
+        self.gain.load(Ordering::Relaxed)
+    }
+
+    pub fn set_gain(&self, value: f32) {
+        self.gain.store(value, Ordering::Relaxed);
+    }
+
+    pub fn is_muted(&self) -> bool {
+        self.mute.load(Ordering::Relaxed) > 0.5
+    }
+
+    pub fn set_mute(&self, muted: bool) {
+        self.mute.store(if muted { 1.0 } else { 0.0 }, Ordering::Relaxed);
+    }
+
+    pub fn is_soloed(&self) -> bool {
+        self.solo.load(Ordering::Relaxed) > 0.5
+    }
+
+    pub fn set_solo(&self, soloed: bool) {
+        self.solo.store(if soloed { 1.0 } else { 0.0 }, Ordering::Relaxed);
+    }
+
+    pub fn is_routed_to_main(&self) -> bool {
+        self.route_to_main.load(Ordering::Relaxed) > 0.5
+    }
+
+    pub fn set_route_to_main(&self, route: bool) {
+        self.route_to_main.store(if route { 1.0 } else { 0.0 }, Ordering::Relaxed);
+    }
+}
 
 // ============================================================================
 // Processor (IAudioProcessor) Implementation
