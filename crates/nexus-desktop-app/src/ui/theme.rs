@@ -15,6 +15,10 @@ pub struct Theme {
     pub bg_main: Color32,
     /// Background secundário para painéis e grupos.
     pub bg_panel: Color32,
+    /// Background para item ativo/selecionado.
+    pub bg_active: Color32,
+    /// Background para item com hover.
+    pub bg_hover: Color32,
     /// Surface elevada (modal, dropdown, tooltip).
     pub bg_surface: Color32,
     /// Surface ainda mais elevada (notificação, popover).
@@ -77,11 +81,11 @@ impl Theme {
 /// Escala de espaçamento (em pixels).
 #[derive(Debug, Clone, Copy)]
 pub struct Spacing {
-    pub xs: f32, // 4
-    pub sm: f32, // 8
-    pub md: f32, // 12
-    pub lg: f32, // 16
-    pub xl: f32, // 24
+    pub xs: f32,  // 4
+    pub sm: f32,  // 8
+    pub md: f32,  // 12
+    pub lg: f32,  // 16
+    pub xl: f32,  // 24
     pub xxl: f32, // 32
 }
 
@@ -97,12 +101,12 @@ pub struct BorderRadius {
 /// Dimensões de controle.
 #[derive(Debug, Clone, Copy)]
 pub struct ControlDims {
-    pub button_height: f32,   // 28
-    pub input_height: f32,    // 24
-    pub slider_height: f32,   // 16
-    pub icon_size: f32,       // 16
-    pub keyboard_key_width: f32,   // 24
-    pub keyboard_key_height: f32,  // 110
+    pub button_height: f32,             // 28
+    pub input_height: f32,              // 24
+    pub slider_height: f32,             // 16
+    pub icon_size: f32,                 // 16
+    pub keyboard_key_width: f32,        // 24
+    pub keyboard_key_height: f32,       // 110
     pub keyboard_black_key_width: f32,  // 15
     pub keyboard_black_key_height: f32, // 70
 }
@@ -122,6 +126,8 @@ impl Default for Theme {
         Self {
             bg_main: Color32::from_rgb(18, 18, 20),
             bg_panel: Color32::from_rgb(26, 26, 30),
+            bg_active: Color32::from_rgb(40, 40, 46),
+            bg_hover: Color32::from_rgb(34, 34, 40),
             bg_surface: Color32::from_rgb(32, 32, 38),
             bg_surface_elevated: Color32::from_rgb(40, 40, 48),
             border: Color32::from_rgb(55, 55, 62),
