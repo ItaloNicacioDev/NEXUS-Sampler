@@ -344,13 +344,20 @@ impl InstrumentDefinition {
 
     /// Reset a Round Robin group's index.
     pub fn reset_round_robin_group(&mut self, group_name: &str) {
-        if let Some(group) = self.round_robin_groups.iter_mut().find(|g| g.name == group_name) {
+        if let Some(group) = self
+            .round_robin_groups
+            .iter_mut()
+            .find(|g| g.name == group_name)
+        {
             group.current_index = 0;
         }
     }
 
     /// Get an articulation by keyswitch note.
-    pub fn get_articulation_by_keyswitch(&self, note: NoteNumber) -> Option<&ArticulationDefinition> {
+    pub fn get_articulation_by_keyswitch(
+        &self,
+        note: NoteNumber,
+    ) -> Option<&ArticulationDefinition> {
         let keyswitch = self.keyswitches.iter().find(|k| k.note == note)?;
         self.get_articulation(&keyswitch.articulation)
     }
@@ -363,7 +370,9 @@ impl InstrumentDefinition {
     ) -> Vec<&ZoneDefinition> {
         self.zones
             .iter()
-            .filter(|z| note >= z.lokey && note <= z.hikey && velocity >= z.lovel && velocity <= z.hivel)
+            .filter(|z| {
+                note >= z.lokey && note <= z.hikey && velocity >= z.lovel && velocity <= z.hivel
+            })
             .collect()
     }
 }
@@ -586,7 +595,10 @@ mod tests {
 
         assert!(instrument.get_articulation("Staccato").is_some());
         assert_eq!(
-            instrument.get_articulation("Staccato").unwrap().articulation_type,
+            instrument
+                .get_articulation("Staccato")
+                .unwrap()
+                .articulation_type,
             ArticulationType::Staccato
         );
         assert!(instrument.get_articulation("Legato").is_none());
@@ -621,20 +633,28 @@ mod tests {
         };
 
         assert_eq!(
-            instrument.get_next_round_robin_sample("rr_group").as_deref(),
+            instrument
+                .get_next_round_robin_sample("rr_group")
+                .as_deref(),
             Some("/samples/rr1.wav")
         );
         assert_eq!(
-            instrument.get_next_round_robin_sample("rr_group").as_deref(),
+            instrument
+                .get_next_round_robin_sample("rr_group")
+                .as_deref(),
             Some("/samples/rr2.wav")
         );
         assert_eq!(
-            instrument.get_next_round_robin_sample("rr_group").as_deref(),
+            instrument
+                .get_next_round_robin_sample("rr_group")
+                .as_deref(),
             Some("/samples/rr3.wav")
         );
         // Wraps around
         assert_eq!(
-            instrument.get_next_round_robin_sample("rr_group").as_deref(),
+            instrument
+                .get_next_round_robin_sample("rr_group")
+                .as_deref(),
             Some("/samples/rr1.wav")
         );
     }
