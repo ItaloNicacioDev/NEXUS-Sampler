@@ -11,6 +11,7 @@
 
 #![warn(missing_docs)]
 
+pub mod vst3_editor;
 pub mod vst3_ffi;
 mod vst3_plugin;
 
@@ -265,7 +266,7 @@ pub struct PluginInstance {
     /// Caminho do instrumento carregado (para persistência)
     loaded_instrument_path: Option<String>,
     /// Articulação atual
-    current_articulation: Option<String>,
+    pub current_articulation: std::sync::Mutex<Option<String>>,
     /// Pré-alocado: buffers para processamento estéreo sem alocação
     left_buffer: Vec<Sample>,
     right_buffer: Vec<Sample>,
@@ -292,7 +293,7 @@ impl PluginInstance {
             state: Arc::new(PluginParams::default()),
             sample_engine: SampleEngine::new(sample_rate, 64, MemoryBudget::default()),
             loaded_instrument_path: None,
-            current_articulation: None,
+            current_articulation: std::sync::Mutex::new(None),
             left_buffer: vec![0.0; buffer_size],
             right_buffer: vec![0.0; buffer_size],
             ref_count: AtomicU32::new(1),
@@ -513,13 +514,13 @@ impl PluginInstance {
     }
 
     /// Define a articulação atual.
-    pub fn set_articulation(&mut self, name: String) {
-        self.current_articulation = Some(name);
+    pub fn set_articulation(&self, name: String) {
+        *self.current_articulation.lock().unwrap() = Some(name);
     }
 
     /// Obtém a articulação atual.
-    pub fn get_articulation(&self) -> Option<&str> {
-        self.current_articulation.as_deref()
+    pub fn get_articulation(&self) -> Option<String> {
+        self.current_articulation.lock().unwrap().clone()
     }
 
     /// Serializa o estado para salvar em projeto DAW.
@@ -536,7 +537,7 @@ impl PluginInstance {
             block_size: self.current_block_size.load(Ordering::Relaxed),
             is_active: self.is_active.load(Ordering::Relaxed),
             loaded_instrument_path: self.loaded_instrument_path.clone(),
-            current_articulation: self.current_articulation.clone(),
+            current_articulation: self.current_articulation.lock().unwrap().clone(),
         }
     }
 
@@ -554,7 +555,7 @@ impl PluginInstance {
         self.current_block_size
             .store(state.block_size, Ordering::Relaxed);
         self.is_active.store(state.is_active, Ordering::Relaxed);
-        self.current_articulation = state.current_articulation.clone();
+        *self.current_articulation.lock().unwrap() = state.current_articulation.clone();
         if let Some(ref path) = state.loaded_instrument_path {
             self.load_instrument(path)?;
         }
