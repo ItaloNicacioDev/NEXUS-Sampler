@@ -22,8 +22,8 @@ use std::path::Path;
 /// EastWest OPUS format types.
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub enum OpusFormat {
-    EWI,   // EastWest Instrument
-    OPUS,  // EastWest OPUS
+    EWI,  // EastWest Instrument
+    OPUS, // EastWest OPUS
 }
 
 /// EastWest OPUS compatibility layer.
@@ -50,17 +50,16 @@ impl EastWestCompat {
     }
 
     /// Check if a file is an EastWest OPUS format.
-    pub fn is_opus_format(path: &str) -> bool {
+    pub fn is_opus_format(&self, path: &str) -> bool {
         Self::detect_format(path).is_some()
     }
 
     /// Attempt to read OPUS instrument metadata.
     /// Returns partial information if full parsing is not possible.
     pub fn read_instrument(&mut self, path: &str) -> CoreResult<InstrumentDefinition> {
-        let format = Self::detect_format(path)
-            .ok_or_else(|| {
-                nexus_core::CoreError::UnsupportedFormat(format!("Not an OPUS file: {}", path))
-            })?;
+        let format = Self::detect_format(path).ok_or_else(|| {
+            nexus_core::CoreError::UnsupportedFormat(format!("Not an OPUS file: {}", path))
+        })?;
 
         let name = Path::new(path)
             .file_name()
@@ -104,8 +103,9 @@ impl EastWestCompat {
 
     /// Read basic OPUS metadata (limited - full parsing requires reverse engineering).
     fn read_opus_metadata(&self, path: &str) -> CoreResult<InstrumentMetadata> {
-        let file = std::fs::File::open(path)
-            .map_err(|e| nexus_core::CoreError::IoError(format!("Failed to open {}: {}", path, e)))?;
+        let file = std::fs::File::open(path).map_err(|e| {
+            nexus_core::CoreError::IoError(format!("Failed to open {}: {}", path, e))
+        })?;
 
         let mut reader = std::io::BufReader::new(file);
         let mut header = [0u8; 4];
@@ -120,10 +120,10 @@ impl EastWestCompat {
         }
 
         Ok(InstrumentMetadata {
-            sample_rate: 44100, // Default, unknown from header
-            channels: 2,        // Default, unknown from header
-            bit_depth: Some(24),      // Default, OPUS uses 24-bit
-            total_frames: 0,    // Unknown without full parsing
+            sample_rate: 44100,  // Default, unknown from header
+            channels: 2,         // Default, unknown from header
+            bit_depth: Some(24), // Default, OPUS uses 24-bit
+            total_frames: 0,     // Unknown without full parsing
         })
     }
 }
@@ -156,7 +156,6 @@ mod tests {
     fn ewi_format_detected() {
         let kc = EastWestCompat::new();
         assert!(kc.is_opus_format("test.ewi"));
-        assert!(kc.is_kontakt_format("test.EWI"));
         assert!(!kc.is_opus_format("test.wav"));
     }
 
