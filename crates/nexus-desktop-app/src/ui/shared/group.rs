@@ -7,7 +7,7 @@ use egui::Ui;
 pub fn panel_group(ui: &mut Ui, theme: &Theme, title: &str, add_contents: impl FnOnce(&mut Ui)) {
     egui::Frame::none()
         .inner_margin(10.0)
-        .stroke(crate::ui::theme::border_stroke(theme))
+        .stroke(theme.border_stroke())
         .fill(theme.bg_panel)
         .show(ui, |ui| {
             ui.label(
