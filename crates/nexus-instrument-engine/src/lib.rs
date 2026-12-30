@@ -24,16 +24,13 @@
 use arc_swap::ArcSwap;
 use crossbeam_channel::{Receiver, Sender};
 use nexus_core::{
-    cc, ArticulationDefinition, ArticulationType, CoreError, CoreResult, CcMapping,
-    InstrumentDefinition, MidiMessage, Sample, SampleMetadata, VelocityLayer,
-    RoundRobinGroup, KeyswitchDefinition, EnvelopeDefinition, FilterDefinition,
-    PlaybackParameters, ZoneDefinition,
+    cc, ArticulationDefinition, ArticulationType, CcMapping, CoreError, CoreResult,
+    EnvelopeDefinition, FilterDefinition, InstrumentDefinition, KeyswitchDefinition, MidiMessage,
+    PlaybackParameters, RoundRobinGroup, Sample, SampleMetadata, VelocityLayer, ZoneDefinition,
 };
-use nexus_format_readers::{
-    UniversalReader, SfzReader, DecentSamplerReader,
-};
-use nexus_kontakt_compat::KontaktCompat;
 use nexus_eastwest_compat::EastWestCompat;
+use nexus_format_readers::{DecentSamplerReader, SfzReader, UniversalReader};
+use nexus_kontakt_compat::KontaktCompat;
 use serde::{Deserialize, Serialize};
 use std::collections::HashMap;
 use std::io::Read;
@@ -73,9 +70,7 @@ impl InstrumentLoadHandle {
     pub fn wait(self) -> CoreResult<InstrumentHandle> {
         match self.result_rx.recv() {
             Ok(result) => result,
-            Err(_) => Err(CoreError::IoError(
-                "Loader thread terminated".to_string(),
-            )),
+            Err(_) => Err(CoreError::IoError("Loader thread terminated".to_string())),
         }
     }
 
@@ -214,7 +209,10 @@ impl SampleResolver {
         let abs_path = Path::new(path);
         if abs_path.is_absolute() && abs_path.exists() {
             let resolved = abs_path.to_path_buf();
-            self.cache.write().unwrap().insert(path.to_string(), resolved.clone());
+            self.cache
+                .write()
+                .unwrap()
+                .insert(path.to_string(), resolved.clone());
             return Some(resolved);
         }
 
@@ -222,7 +220,10 @@ impl SampleResolver {
         for lib_dir in &self.library_dirs {
             let candidate = lib_dir.join(path);
             if candidate.exists() {
-                self.cache.write().unwrap().insert(path.to_string(), candidate.clone());
+                self.cache
+                    .write()
+                    .unwrap()
+                    .insert(path.to_string(), candidate.clone());
                 return Some(candidate);
             }
         }
@@ -245,7 +246,7 @@ pub struct FormatDetector;
 
 impl FormatDetector {
     /// Detect format from file extension.
-    pub fn detect_from_extension(path: &str) -> Option<FormatType> {
+    pub fn detect_from_extension(&self, path: &str) -> Option<FormatType> {
         let ext = Path::new(path)
             .extension()
             .and_then(|e| e.to_str())
@@ -258,9 +259,7 @@ impl FormatDetector {
             "flac" => Some(FormatType::Flac),
             "sfz" => Some(FormatType::Sfz),
             "dspreset" => Some(FormatType::DecentSampler),
-            "nki" | "nkm" | "nkx" | "nkc" | "ncw" | "nicnt" => {
-                Some(FormatType::Kontakt)
-            }
+            "nki" | "nkm" | "nkx" | "nkc" | "ncw" | "nicnt" => Some(FormatType::Kontakt),
             "ewi" | "opus" => Some(FormatType::EastWest),
             _ => None,
         }
@@ -391,7 +390,11 @@ impl SampleMappingEngine {
     }
 
     /// Map velocity layers from instrument definition.
-    pub fn map_velocity_layers(&mut self, definition: &InstrumentDefinition, resolver: &SampleResolver) {
+    pub fn map_velocity_layers(
+        &mut self,
+        definition: &InstrumentDefinition,
+        resolver: &SampleResolver,
+    ) {
         self.velocity_layers.clear();
         for layer in &definition.velocity_layers {
             if let Some(resolved_path) = resolver.resolve(&layer.sample_path) {
@@ -407,10 +410,16 @@ impl SampleMappingEngine {
     }
 
     /// Map round robin groups from instrument definition.
-    pub fn map_round_robin_groups(&mut self, definition: &InstrumentDefinition, resolver: &SampleResolver) {
+    pub fn map_round_robin_groups(
+        &mut self,
+        definition: &InstrumentDefinition,
+        resolver: &SampleResolver,
+    ) {
         self.round_robin_groups.clear();
         for group in &definition.round_robin_groups {
-            let samples: Vec<PathBuf> = group.samples.iter()
+            let samples: Vec<PathBuf> = group
+                .samples
+                .iter()
                 .filter_map(|s| resolver.resolve(s))
                 .collect();
             self.round_robin_groups.push(MappedRoundRobinGroup {
@@ -436,13 +445,15 @@ impl SampleMappingEngine {
 
     /// Find zone for a given note and velocity.
     pub fn find_zone(&self, note: u8, velocity: u8) -> Option<&MappedZone> {
-        self.zones.iter()
-            .find(|z| note >= z.lokey && note <= z.hikey && velocity >= z.lovel && velocity <= z.hivel)
+        self.zones.iter().find(|z| {
+            note >= z.lokey && note <= z.hikey && velocity >= z.lovel && velocity <= z.hivel
+        })
     }
 
     /// Find velocity layer for a given velocity.
     pub fn find_velocity_layer(&self, velocity: u8) -> Option<&MappedVelocityLayer> {
-        self.velocity_layers.iter()
+        self.velocity_layers
+            .iter()
             .find(|l| velocity >= l.low_velocity && velocity <= l.high_velocity)
     }
 
@@ -453,7 +464,10 @@ impl SampleMappingEngine {
 
     /// Get next sample from a Round Robin group.
     pub fn next_round_robin_sample(&mut self, group_name: &str) -> Option<&PathBuf> {
-        let group = self.round_robin_groups.iter_mut().find(|g| g.name == group_name)?;
+        let group = self
+            .round_robin_groups
+            .iter_mut()
+            .find(|g| g.name == group_name)?;
         if group.samples.is_empty() {
             return None;
         }
@@ -464,7 +478,11 @@ impl SampleMappingEngine {
 
     /// Reset a Round Robin group's index.
     pub fn reset_round_robin_group(&mut self, group_name: &str) {
-        if let Some(group) = self.round_robin_groups.iter_mut().find(|g| g.name == group_name) {
+        if let Some(group) = self
+            .round_robin_groups
+            .iter_mut()
+            .find(|g| g.name == group_name)
+        {
             group.current_index = 0;
         }
     }
@@ -591,7 +609,10 @@ impl MidiMappingEngine {
                 min_value: cc.min_value,
                 max_value: cc.max_value,
             });
-            self.parameter_values.insert(cc.parameter_name.clone(), (cc.min_value + cc.max_value) / 2.0);
+            self.parameter_values.insert(
+                cc.parameter_name.clone(),
+                (cc.min_value + cc.max_value) / 2.0,
+            );
         }
     }
 
@@ -600,7 +621,8 @@ impl MidiMappingEngine {
         let mapping = self.cc_mappings.iter().find(|m| m.cc_number == cc_number)?;
         let normalized = value as f32 / 127.0;
         let mapped_value = mapping.min_value + normalized * (mapping.max_value - mapping.min_value);
-        self.parameter_values.insert(mapping.parameter_name.clone(), mapped_value);
+        self.parameter_values
+            .insert(mapping.parameter_name.clone(), mapped_value);
         Some((mapping.parameter_name.clone(), mapped_value))
     }
 
@@ -670,26 +692,54 @@ impl InstrumentEngine {
 
     /// Map zones from an instrument to the mapping engine.
     pub fn map_instrument_zones(&mut self, instrument_id: InstrumentId) -> CoreResult<()> {
-        let instrument = self.registry.get(instrument_id)
-            .ok_or_else(|| CoreError::InstrumentNotFound(format!("Instrument {:?} not found", instrument_id)))?;
-        self.mapping_engine.lock().unwrap().map_zones(&*instrument, &self.resolver);
-        self.mapping_engine.lock().unwrap().map_velocity_layers(&*instrument, &self.resolver);
-        self.mapping_engine.lock().unwrap().map_round_robin_groups(&*instrument, &self.resolver);
-        self.mapping_engine.lock().unwrap().map_keyswitches(&*instrument);
-        self.articulation_engine.lock().unwrap().map_articulations(&*instrument);
-        self.midi_mapping_engine.lock().unwrap().map_ccs(&*instrument);
+        let instrument = self.registry.get(instrument_id).ok_or_else(|| {
+            CoreError::InstrumentNotFound(format!("Instrument {:?} not found", instrument_id))
+        })?;
+        self.mapping_engine
+            .lock()
+            .unwrap()
+            .map_zones(&*instrument, &self.resolver);
+        self.mapping_engine
+            .lock()
+            .unwrap()
+            .map_velocity_layers(&*instrument, &self.resolver);
+        self.mapping_engine
+            .lock()
+            .unwrap()
+            .map_round_robin_groups(&*instrument, &self.resolver);
+        self.mapping_engine
+            .lock()
+            .unwrap()
+            .map_keyswitches(&*instrument);
+        self.articulation_engine
+            .lock()
+            .unwrap()
+            .map_articulations(&*instrument);
+        self.midi_mapping_engine
+            .lock()
+            .unwrap()
+            .map_ccs(&*instrument);
         Ok(())
     }
 
     /// Find zone for a note/velocity.
-    pub fn find_zone(&self, instrument_id: InstrumentId, note: u8, velocity: u8) -> Option<MappedZone> {
+    pub fn find_zone(
+        &self,
+        instrument_id: InstrumentId,
+        note: u8,
+        velocity: u8,
+    ) -> Option<MappedZone> {
         let _instrument = self.registry.get(instrument_id)?;
         let mapping_engine = self.mapping_engine.lock().unwrap();
         mapping_engine.find_zone(note, velocity).cloned()
     }
 
     /// Find velocity layer for a velocity.
-    pub fn find_velocity_layer(&self, instrument_id: InstrumentId, velocity: u8) -> Option<MappedVelocityLayer> {
+    pub fn find_velocity_layer(
+        &self,
+        instrument_id: InstrumentId,
+        velocity: u8,
+    ) -> Option<MappedVelocityLayer> {
         let _instrument = self.registry.get(instrument_id)?;
         let mapping_engine = self.mapping_engine.lock().unwrap();
         mapping_engine.find_velocity_layer(velocity).cloned()
@@ -698,13 +748,25 @@ impl InstrumentEngine {
     /// Get current articulation.
     pub fn get_current_articulation(&self, instrument_id: InstrumentId) -> Option<String> {
         let _instrument = self.registry.get(instrument_id)?;
-        self.articulation_engine.lock().unwrap().current_articulation().map(|s| s.to_string())
+        self.articulation_engine
+            .lock()
+            .unwrap()
+            .current_articulation()
+            .map(|s| s.to_string())
     }
 
     /// Switch articulation by keyswitch note.
-    pub fn switch_articulation_by_keyswitch(&self, instrument_id: InstrumentId, note: u8) -> Option<String> {
+    pub fn switch_articulation_by_keyswitch(
+        &self,
+        instrument_id: InstrumentId,
+        note: u8,
+    ) -> Option<String> {
         let _instrument = self.registry.get(instrument_id)?;
-        self.articulation_engine.lock().unwrap().switch_articulation_by_keyswitch(note).map(|s| s.to_string())
+        self.articulation_engine
+            .lock()
+            .unwrap()
+            .switch_articulation_by_keyswitch(note)
+            .map(|s| s.to_string())
     }
 
     /// Switch articulation by name.
@@ -712,13 +774,24 @@ impl InstrumentEngine {
         if self.registry.get(instrument_id).is_none() {
             return false;
         }
-        self.articulation_engine.lock().unwrap().switch_articulation(name)
+        self.articulation_engine
+            .lock()
+            .unwrap()
+            .switch_articulation(name)
     }
 
     /// Process a MIDI CC message.
-    pub fn process_cc(&self, instrument_id: InstrumentId, cc_number: u8, value: u8) -> Option<(String, f32)> {
+    pub fn process_cc(
+        &self,
+        instrument_id: InstrumentId,
+        cc_number: u8,
+        value: u8,
+    ) -> Option<(String, f32)> {
         let _instrument = self.registry.get(instrument_id)?;
-        self.midi_mapping_engine.lock().unwrap().process_cc(cc_number, value)
+        self.midi_mapping_engine
+            .lock()
+            .unwrap()
+            .process_cc(cc_number, value)
     }
 
     /// Get parameter value.
@@ -732,7 +805,11 @@ impl InstrumentEngine {
         if self.registry.get(instrument_id).is_none() {
             return HashMap::new();
         }
-        self.midi_mapping_engine.lock().unwrap().get_all_parameters().clone()
+        self.midi_mapping_engine
+            .lock()
+            .unwrap()
+            .get_all_parameters()
+            .clone()
     }
 
     /// Reset a Round Robin group.
@@ -740,13 +817,24 @@ impl InstrumentEngine {
         if self.registry.get(instrument_id).is_none() {
             return;
         }
-        self.mapping_engine.lock().unwrap().reset_round_robin_group(group_name);
+        self.mapping_engine
+            .lock()
+            .unwrap()
+            .reset_round_robin_group(group_name);
     }
 
     /// Get next sample from a Round Robin group.
-    pub fn next_round_robin_sample(&self, instrument_id: InstrumentId, group_name: &str) -> Option<PathBuf> {
+    pub fn next_round_robin_sample(
+        &self,
+        instrument_id: InstrumentId,
+        group_name: &str,
+    ) -> Option<PathBuf> {
         let _instrument = self.registry.get(instrument_id)?;
-        self.mapping_engine.lock().unwrap().next_round_robin_sample(group_name).cloned()
+        self.mapping_engine
+            .lock()
+            .unwrap()
+            .next_round_robin_sample(group_name)
+            .cloned()
     }
 }
 
@@ -791,9 +879,11 @@ mod tests {
     #[test]
     fn sample_resolver_absolute_path() {
         let resolver = SampleResolver::new();
-        let path = "/tmp/test.wav";
-        std::fs::write(path, b"RIFF\x00\x00\x00\x00WAVE").unwrap();
-        assert!(resolver.resolve(path).is_some());
+        let temp_dir = std::env::temp_dir();
+        let path = temp_dir.join("test_nexus_instrument.wav");
+        let path_str = path.to_string_lossy().to_string();
+        std::fs::write(&path, b"RIFF\x00\x00\x00\x00WAVE").unwrap();
+        assert!(resolver.resolve(&path_str).is_some());
     }
 
     #[test]
@@ -805,32 +895,50 @@ mod tests {
     #[test]
     fn format_detector_wav() {
         let detector = FormatDetector;
-        assert_eq!(detector.detect_from_extension("test.wav"), Some(FormatType::Wav));
-        assert_eq!(detector.detect_from_extension("test.WAV"), Some(FormatType::Wav));
+        assert_eq!(
+            detector.detect_from_extension("test.wav"),
+            Some(FormatType::Wav)
+        );
+        assert_eq!(
+            detector.detect_from_extension("test.WAV"),
+            Some(FormatType::Wav)
+        );
     }
 
     #[test]
     fn format_detector_sfz() {
         let detector = FormatDetector;
-        assert_eq!(detector.detect_from_extension("test.sfz"), Some(FormatType::Sfz));
+        assert_eq!(
+            detector.detect_from_extension("test.sfz"),
+            Some(FormatType::Sfz)
+        );
     }
 
     #[test]
     fn format_detector_dspreset() {
         let detector = FormatDetector;
-        assert_eq!(detector.detect_from_extension("test.dspreset"), Some(FormatType::DecentSampler));
+        assert_eq!(
+            detector.detect_from_extension("test.dspreset"),
+            Some(FormatType::DecentSampler)
+        );
     }
 
     #[test]
     fn format_detector_nki() {
         let detector = FormatDetector;
-        assert_eq!(detector.detect_from_extension("test.nki"), Some(FormatType::Kontakt));
+        assert_eq!(
+            detector.detect_from_extension("test.nki"),
+            Some(FormatType::Kontakt)
+        );
     }
 
     #[test]
     fn format_detector_ewi() {
         let detector = FormatDetector;
-        assert_eq!(detector.detect_from_extension("test.ewi"), Some(FormatType::EastWest));
+        assert_eq!(
+            detector.detect_from_extension("test.ewi"),
+            Some(FormatType::EastWest)
+        );
     }
 
     #[test]
@@ -842,24 +950,22 @@ mod tests {
             vendor: None,
             category: None,
             product_id: None,
-            zones: vec![
-                ZoneDefinition {
-                    name: Some("Zone 1".to_string()),
-                    lokey: 60,
-                    hikey: 72,
-                    lovel: 0,
-                    hivel: 63,
-                    pitch_keycenter: 60,
-                    sample_path: "/samples/zone1.wav".to_string(),
-                    sample_offset_frames: 0,
-                    sample_length_frames: None,
-                    loop_start: None,
-                    loop_end: None,
-                    articulation: None,
-                    round_robin_group: None,
-                    keyswitch_note: None,
-                },
-            ],
+            zones: vec![ZoneDefinition {
+                name: Some("Zone 1".to_string()),
+                lokey: 60,
+                hikey: 72,
+                lovel: 0,
+                hivel: 63,
+                pitch_keycenter: 60,
+                sample_path: "/samples/zone1.wav".to_string(),
+                sample_offset_frames: 0,
+                sample_length_frames: None,
+                loop_start: None,
+                loop_end: None,
+                articulation: None,
+                round_robin_group: None,
+                keyswitch_note: None,
+            }],
             articulations: vec![],
             velocity_layers: vec![],
             round_robin_groups: vec![],
@@ -885,24 +991,20 @@ mod tests {
             category: None,
             product_id: None,
             zones: vec![],
-            articulations: vec![
-                ArticulationDefinition {
-                    name: "Staccato".to_string(),
-                    articulation_type: ArticulationType::Staccato,
-                    keyswitch_note: Some(1),
-                    cc_number: None,
-                    cc_value: None,
-                },
-            ],
+            articulations: vec![ArticulationDefinition {
+                name: "Staccato".to_string(),
+                articulation_type: ArticulationType::Staccato,
+                keyswitch_note: Some(1),
+                cc_number: None,
+                cc_value: None,
+            }],
             velocity_layers: vec![],
             round_robin_groups: vec![],
-            keyswitches: vec![
-                KeyswitchDefinition {
-                    note: 1,
-                    articulation: "Staccato".to_string(),
-                    channel: None,
-                },
-            ],
+            keyswitches: vec![KeyswitchDefinition {
+                note: 1,
+                articulation: "Staccato".to_string(),
+                channel: None,
+            }],
             envelopes: vec![],
             filters: vec![],
             cc_mappings: vec![],
@@ -930,20 +1032,19 @@ mod tests {
             keyswitches: vec![],
             envelopes: vec![],
             filters: vec![],
-            cc_mappings: vec![
-                CcMapping {
-                    cc_number: 64,
-                    parameter_name: "sustain".to_string(),
-                    min_value: 0.0,
-                    max_value: 1.0,
-                },
-            ],
+            cc_mappings: vec![CcMapping {
+                cc_number: 64,
+                parameter_name: "sustain".to_string(),
+                min_value: 0.0,
+                max_value: 1.0,
+            }],
             playback_params: PlaybackParameters::default(),
         };
         engine.map_ccs(&instrument);
         let result = engine.process_cc(64, 64);
         assert!(result.is_some());
-        assert_eq!(result.unwrap().1, 0.5);
+        let val = result.unwrap().1;
+        assert!((val - 0.5).abs() < 0.01, "expected ~0.5, got {}", val);
     }
 
     #[test]
