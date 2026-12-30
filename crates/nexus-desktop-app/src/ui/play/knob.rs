@@ -34,22 +34,16 @@ impl Knob {
         }
     }
 
-    /// Render the knob.
+    /// Render the knob: name above, rotary control in the middle, value below.
     pub fn show(&mut self, ui: &mut Ui, theme: &Theme) -> bool {
         let mut changed = false;
-        let size = 48.0;
-        let center = egui::Vec2::splat(size / 2.0);
-        let radius = size / 2.0 - 4.0;
 
-        let response = ui.add(egui::Label::new("")).on_hover_ui(|ui| {
-            ui.label(format!("{}: {:.2}", self.name, self.value));
-        });
+        // Cell: 16 px name row + 56 px knob area + 24 px value row (multiplos de 8)
+        let cell = egui::Vec2::new(64.0, 96.0);
+        let (rect, response) = ui.allocate_exact_size(cell, egui::Sense::click_and_drag());
 
-        let response = ui.allocate_rect(
-            egui::Rect::from_center_size(ui.cursor().min, egui::Vec2::splat(size)),
-            egui::Sense::click_and_drag(),
-        );
-        let rect = response.rect;
+        let knob_radius = 20.0_f32;
+        let knob_center = egui::pos2(rect.center().x, rect.top() + 44.0);
 
         // Handle mouse interaction
         if response.hovered() {
@@ -88,35 +82,62 @@ impl Knob {
             changed = true;
         }
 
-        // Draw the knob
-        let center_pos = rect.center();
-        let bg_color = if self.is_hovered {
-            theme.bg_hover
-        } else {
-            theme.bg_panel
-        };
-        ui.painter().rect_filled(rect, 4.0, bg_color);
-        ui.painter().rect_stroke(rect, 4.0, egui::Stroke::new(1.0, theme.border));
+        let painter = ui.painter();
 
-        // Draw center dot
-        ui.painter().circle_filled(center_pos, 3.0, theme.accent);
-
-        // Draw value text below
-        ui.painter().text(
-            center_pos + egui::Vec2::new(0.0, radius + 8.0),
+        // Name above (minimo 13 px)
+        painter.text(
+            egui::pos2(rect.center().x, rect.top()),
             egui::Align2::CENTER_TOP,
-            format!("{:.2}", self.value),
-            egui::FontId::proportional(9.0),
+            &self.name,
+            egui::FontId::proportional(13.0),
             theme.text_secondary,
         );
 
-        // Draw name above
-        ui.painter().text(
-            center_pos + egui::Vec2::new(0.0, -radius - 14.0),
+        // Knob body
+        let body_fill = if self.is_hovered || self.is_dragging {
+            theme.bg_hover
+        } else {
+            theme.bg_active
+        };
+        painter.circle_filled(knob_center, knob_radius, body_fill);
+        painter.circle_stroke(
+            knob_center,
+            knob_radius,
+            egui::Stroke::new(1.0_f32, theme.border),
+        );
+
+        // Value arc (270°, começa a 135°) desenhado em segmentos
+        let start_angle = std::f32::consts::FRAC_PI_4 * 3.0;
+        let sweep = std::f32::consts::PI * 1.5
+            * (((self.value - self.min) / (self.max - self.min)).clamp(0.0, 1.0));
+        if sweep > 0.0 {
+            let steps = 24;
+            let arc_radius = knob_radius + 3.0;
+            let arc_stroke = egui::Stroke::new(2.0_f32, theme.accent);
+            for i in 0..steps {
+                let a0 = start_angle + sweep * (i as f32 / steps as f32);
+                let a1 = start_angle + sweep * ((i + 1) as f32 / steps as f32);
+                let p0 = knob_center + egui::Vec2::new(a0.cos(), a0.sin()) * arc_radius;
+                let p1 = knob_center + egui::Vec2::new(a1.cos(), a1.sin()) * arc_radius;
+                painter.line_segment([p0, p1], arc_stroke);
+            }
+        }
+
+        // Pointer
+        let pointer_angle = start_angle + sweep;
+        let dir = egui::Vec2::new(pointer_angle.cos(), pointer_angle.sin());
+        painter.line_segment(
+            [knob_center + dir * 6.0, knob_center + dir * (knob_radius - 4.0)],
+            egui::Stroke::new(2.0_f32, theme.accent),
+        );
+
+        // Value below (minimo 13 px)
+        painter.text(
+            egui::pos2(rect.center().x, rect.bottom()),
             egui::Align2::CENTER_BOTTOM,
-            &self.name,
-            egui::FontId::proportional(9.0),
-            theme.text_secondary,
+            format!("{:.2}", self.value),
+            egui::FontId::proportional(13.0),
+            theme.text_primary,
         );
 
         changed
