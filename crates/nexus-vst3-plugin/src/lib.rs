@@ -44,16 +44,24 @@ pub enum PluginParam {
     Volume = 0,
     Pan = 1,
     Tune = 2,
+    Attack = 3,
+    Decay = 4,
+    Sustain = 5,
+    Release = 6,
 }
 
 impl PluginParam {
-    pub const COUNT: usize = 3;
+    pub const COUNT: usize = 7;
 
     pub fn name(&self) -> &'static str {
         match self {
             PluginParam::Volume => "Volume",
             PluginParam::Pan => "Pan",
             PluginParam::Tune => "Tune",
+            PluginParam::Attack => "Attack",
+            PluginParam::Decay => "Decay",
+            PluginParam::Sustain => "Sustain",
+            PluginParam::Release => "Release",
         }
     }
 
@@ -62,6 +70,10 @@ impl PluginParam {
             PluginParam::Volume => 0.0,
             PluginParam::Pan => -1.0,
             PluginParam::Tune => -1.0,
+            PluginParam::Attack => 0.0,
+            PluginParam::Decay => 0.0,
+            PluginParam::Sustain => 0.0,
+            PluginParam::Release => 0.0,
         }
     }
 
@@ -70,6 +82,10 @@ impl PluginParam {
             PluginParam::Volume => 2.0,
             PluginParam::Pan => 1.0,
             PluginParam::Tune => 1.0,
+            PluginParam::Attack => 10.0,
+            PluginParam::Decay => 10.0,
+            PluginParam::Sustain => 1.0,
+            PluginParam::Release => 10.0,
         }
     }
 
@@ -78,6 +94,10 @@ impl PluginParam {
             PluginParam::Volume => 1.0,
             PluginParam::Pan => 0.0,
             PluginParam::Tune => 0.0,
+            PluginParam::Attack => 0.01,
+            PluginParam::Decay => 0.1,
+            PluginParam::Sustain => 0.7,
+            PluginParam::Release => 0.2,
         }
     }
 }
@@ -88,10 +108,15 @@ pub struct PluginState {
     pub volume: f32,
     pub pan: f32,
     pub tune: f32,
+    pub attack: f32,
+    pub decay: f32,
+    pub sustain: f32,
+    pub release: f32,
     pub sample_rate: f64,
     pub block_size: u32,
     pub is_active: bool,
     pub loaded_instrument_path: Option<String>,
+    pub current_articulation: Option<String>,
 }
 
 impl Default for PluginState {
@@ -100,10 +125,15 @@ impl Default for PluginState {
             volume: 1.0,
             pan: 0.0,
             tune: 0.0,
+            attack: 0.01,
+            decay: 0.1,
+            sustain: 0.7,
+            release: 0.2,
             sample_rate: 48000.0,
             block_size: 128,
             is_active: false,
             loaded_instrument_path: None,
+            current_articulation: None,
         }
     }
 }
@@ -114,6 +144,10 @@ pub struct PluginParams {
     pub volume: atomic_float::AtomicF32,
     pub pan: atomic_float::AtomicF32,
     pub tune: atomic_float::AtomicF32,
+    pub attack: atomic_float::AtomicF32,
+    pub decay: atomic_float::AtomicF32,
+    pub sustain: atomic_float::AtomicF32,
+    pub release: atomic_float::AtomicF32,
 }
 
 impl Default for PluginParams {
@@ -122,6 +156,10 @@ impl Default for PluginParams {
             volume: atomic_float::AtomicF32::new(1.0),
             pan: atomic_float::AtomicF32::new(0.0),
             tune: atomic_float::AtomicF32::new(0.0),
+            attack: atomic_float::AtomicF32::new(0.01),
+            decay: atomic_float::AtomicF32::new(0.1),
+            sustain: atomic_float::AtomicF32::new(0.7),
+            release: atomic_float::AtomicF32::new(0.2),
         }
     }
 }
@@ -136,6 +174,10 @@ impl PluginParams {
             0 => self.volume.load(Ordering::Relaxed),
             1 => self.pan.load(Ordering::Relaxed),
             2 => self.tune.load(Ordering::Relaxed),
+            3 => self.attack.load(Ordering::Relaxed),
+            4 => self.decay.load(Ordering::Relaxed),
+            5 => self.sustain.load(Ordering::Relaxed),
+            6 => self.release.load(Ordering::Relaxed),
             _ => 0.0,
         }
     }
@@ -145,6 +187,10 @@ impl PluginParams {
             0 => self.volume.store(value, Ordering::Relaxed),
             1 => self.pan.store(value, Ordering::Relaxed),
             2 => self.tune.store(value, Ordering::Relaxed),
+            3 => self.attack.store(value, Ordering::Relaxed),
+            4 => self.decay.store(value, Ordering::Relaxed),
+            5 => self.sustain.store(value, Ordering::Relaxed),
+            6 => self.release.store(value, Ordering::Relaxed),
             _ => {}
         }
     }
@@ -154,6 +200,10 @@ impl PluginParams {
             0 => "Volume",
             1 => "Pan",
             2 => "Tune",
+            3 => "Attack",
+            4 => "Decay",
+            5 => "Sustain",
+            6 => "Release",
             _ => "",
         }
     }
@@ -163,6 +213,10 @@ impl PluginParams {
             0 => 0.0,
             1 => -1.0,
             2 => -1.0,
+            3 => 0.0,
+            4 => 0.0,
+            5 => 0.0,
+            6 => 0.0,
             _ => 0.0,
         }
     }
@@ -172,6 +226,10 @@ impl PluginParams {
             0 => 2.0,
             1 => 1.0,
             2 => 1.0,
+            3 => 10.0,
+            4 => 10.0,
+            5 => 1.0,
+            6 => 10.0,
             _ => 0.0,
         }
     }
@@ -181,6 +239,10 @@ impl PluginParams {
             0 => 1.0,
             1 => 0.0,
             2 => 0.0,
+            3 => 0.01,
+            4 => 0.1,
+            5 => 0.7,
+            6 => 0.2,
             _ => 0.0,
         }
     }
@@ -198,6 +260,8 @@ pub struct PluginInstance {
     sample_engine: SampleEngine,
     /// Caminho do instrumento carregado (para persistência)
     loaded_instrument_path: Option<String>,
+    /// Articulação atual
+    current_articulation: Option<String>,
     /// Pré-alocado: buffers para processamento estéreo sem alocação
     left_buffer: Vec<Sample>,
     right_buffer: Vec<Sample>,
@@ -224,6 +288,7 @@ impl PluginInstance {
             state: Arc::new(PluginParams::default()),
             sample_engine: SampleEngine::new(sample_rate, 64, MemoryBudget::default()),
             loaded_instrument_path: None,
+            current_articulation: None,
             left_buffer: vec![0.0; buffer_size],
             right_buffer: vec![0.0; buffer_size],
             ref_count: AtomicU32::new(1),
@@ -313,6 +378,10 @@ impl PluginInstance {
             0 => self.state.volume.store(value, Ordering::Relaxed),
             1 => self.state.pan.store(value, Ordering::Relaxed),
             2 => self.state.tune.store(value, Ordering::Relaxed),
+            3 => self.state.attack.store(value, Ordering::Relaxed),
+            4 => self.state.decay.store(value, Ordering::Relaxed),
+            5 => self.state.sustain.store(value, Ordering::Relaxed),
+            6 => self.state.release.store(value, Ordering::Relaxed),
             _ => {}
         }
     }
@@ -323,6 +392,10 @@ impl PluginInstance {
             0 => self.state.volume.load(Ordering::Relaxed),
             1 => self.state.pan.load(Ordering::Relaxed),
             2 => self.state.tune.load(Ordering::Relaxed),
+            3 => self.state.attack.load(Ordering::Relaxed),
+            4 => self.state.decay.load(Ordering::Relaxed),
+            5 => self.state.sustain.load(Ordering::Relaxed),
+            6 => self.state.release.load(Ordering::Relaxed),
             _ => 0.0,
         }
     }
@@ -435,16 +508,31 @@ impl PluginInstance {
         }
     }
 
+    /// Define a articulação atual.
+    pub fn set_articulation(&mut self, name: String) {
+        self.current_articulation = Some(name);
+    }
+
+    /// Obtém a articulação atual.
+    pub fn get_articulation(&self) -> Option<&str> {
+        self.current_articulation.as_deref()
+    }
+
     /// Serializa o estado para salvar em projeto DAW.
     pub fn serialize_state(&self) -> PluginState {
         PluginState {
             volume: self.state.volume.load(Ordering::Relaxed),
             pan: self.state.pan.load(Ordering::Relaxed),
             tune: self.state.tune.load(Ordering::Relaxed),
+            attack: self.state.attack.load(Ordering::Relaxed),
+            decay: self.state.decay.load(Ordering::Relaxed),
+            sustain: self.state.sustain.load(Ordering::Relaxed),
+            release: self.state.release.load(Ordering::Relaxed),
             sample_rate: self.current_sample_rate.load(Ordering::Relaxed) as f64,
             block_size: self.current_block_size.load(Ordering::Relaxed),
             is_active: self.is_active.load(Ordering::Relaxed),
             loaded_instrument_path: self.loaded_instrument_path.clone(),
+            current_articulation: self.current_articulation.clone(),
         }
     }
 
@@ -453,11 +541,16 @@ impl PluginInstance {
         self.state.volume.store(state.volume, Ordering::Relaxed);
         self.state.pan.store(state.pan, Ordering::Relaxed);
         self.state.tune.store(state.tune, Ordering::Relaxed);
+        self.state.attack.store(state.attack, Ordering::Relaxed);
+        self.state.decay.store(state.decay, Ordering::Relaxed);
+        self.state.sustain.store(state.sustain, Ordering::Relaxed);
+        self.state.release.store(state.release, Ordering::Relaxed);
         self.current_sample_rate
             .store(state.sample_rate as u32, Ordering::Relaxed);
         self.current_block_size
             .store(state.block_size, Ordering::Relaxed);
         self.is_active.store(state.is_active, Ordering::Relaxed);
+        self.current_articulation = state.current_articulation.clone();
         if let Some(ref path) = state.loaded_instrument_path {
             self.load_instrument(path)?;
         }
@@ -575,6 +668,54 @@ pub unsafe extern "C" fn nexus_get_parameter(plugin_instance: *mut c_void, param
     unsafe {
         let instance = &*(plugin_instance as *const PluginInstance);
         instance.get_parameter(param_id) as f64
+    }
+}
+
+/// Define a articulação atual do plugin
+#[no_mangle]
+pub unsafe extern "C" fn nexus_set_articulation(
+    plugin_instance: *mut c_void,
+    name: *const u8,
+    name_len: u32,
+) {
+    if plugin_instance.is_null() || name.is_null() {
+        return;
+    }
+    unsafe {
+        let instance = &mut *(plugin_instance as *mut PluginInstance);
+        let name_slice = std::slice::from_raw_parts(name, name_len as usize);
+        let name_str = match std::str::from_utf8(name_slice) {
+            Ok(s) => s.to_string(),
+            Err(_) => return,
+        };
+        instance.set_articulation(name_str);
+    }
+}
+
+/// Obtém a articulação atual do plugin
+#[no_mangle]
+pub unsafe extern "C" fn nexus_get_articulation(
+    plugin_instance: *mut c_void,
+    out_buffer: *mut u8,
+    out_len: *mut u32,
+) -> i32 {
+    if plugin_instance.is_null() || out_buffer.is_null() || out_len.is_null() {
+        return -1;
+    }
+    unsafe {
+        let instance = &*(plugin_instance as *const PluginInstance);
+        let articulation = match instance.get_articulation() {
+            Some(a) => a,
+            None => return 0,
+        };
+        let bytes = articulation.as_bytes();
+        let len = bytes.len();
+        if len > *out_len as usize {
+            return -2;
+        }
+        std::ptr::copy_nonoverlapping(bytes.as_ptr(), out_buffer, len);
+        *out_len = len as u32;
+        1
     }
 }
 
