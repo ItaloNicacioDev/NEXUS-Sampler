@@ -7,7 +7,7 @@ use egui::Ui;
 pub fn themed_button(ui: &mut Ui, theme: &Theme, text: &str) -> egui::Response {
     let button = egui::Button::new(text)
         .fill(theme.accent)
-        .stroke(crate::ui::theme::focused_stroke(theme));
+        .stroke(theme.focused_stroke());
     ui.add(button)
 }
 
@@ -20,7 +20,7 @@ pub fn muted_label(ui: &mut Ui, theme: &Theme, text: &str) {
 pub fn section_group(ui: &mut Ui, theme: &Theme, title: &str, add_contents: impl FnOnce(&mut Ui)) {
     egui::Frame::none()
         .inner_margin(8.0)
-        .stroke(crate::ui::theme::border_stroke(theme))
+        .stroke(theme.border_stroke())
         .fill(theme.bg_panel)
         .show(ui, |ui| {
             ui.label(
