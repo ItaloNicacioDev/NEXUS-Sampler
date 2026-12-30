@@ -690,15 +690,13 @@ impl InstrumentEngine {
 
     /// Get current articulation.
     pub fn get_current_articulation(&self, instrument_id: InstrumentId) -> Option<String> {
-        let instrument = self.registry.get(instrument_id)?;
-        let _instrument = instrument;
+        let _instrument = self.registry.get(instrument_id)?;
         self.articulation_engine.lock().unwrap().current_articulation().map(|s| s.to_string())
     }
 
     /// Switch articulation by keyswitch note.
     pub fn switch_articulation_by_keyswitch(&self, instrument_id: InstrumentId, note: u8) -> Option<String> {
-        let instrument = self.registry.get(instrument_id)?;
-        let _instrument = instrument;
+        let _instrument = self.registry.get(instrument_id)?;
         self.articulation_engine.lock().unwrap().switch_articulation_by_keyswitch(note).map(|s| s.to_string())
     }
 
