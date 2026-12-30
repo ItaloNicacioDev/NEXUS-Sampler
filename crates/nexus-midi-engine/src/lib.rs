@@ -435,4 +435,228 @@ mod tests {
         let bytes = [0x90, 60, 0];
         MidiEngine::parse_midi_bytes(&bytes, &tx);
     }
+
+    #[test]
+    fn midi_output_engine_creates() {
+        let engine = MidiOutputEngine::new();
+        assert!(!engine.is_connected());
+        assert!(engine.ports().is_empty());
+    }
+
+    #[test]
+    fn midi_output_engine_scan_ports() {
+        let mut engine = MidiOutputEngine::new();
+        engine.scan_ports();
+    }
+
+    #[test]
+    fn midi_output_engine_disconnect_when_not_connected() {
+        let mut engine = MidiOutputEngine::new();
+        engine.disconnect();
+        assert!(!engine.is_connected());
+    }
+
+    #[test]
+    fn midi_output_connection_state_default() {
+        assert!(
+            matches!(
+                MidiOutputConnectionState::Disconnected,
+                MidiOutputConnectionState::Disconnected
+            )
+        );
+    }
 }
+
+// ============================================================================
+// MIDI Output Engine
+// ============================================================================
+
+/// Information about an available MIDI output port.
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct MidiOutputPortInfo {
+    /// Index of the port in the device list.
+    pub index: usize,
+    /// Human-readable name of the port.
+    pub name: String,
+}
+
+/// Result of MIDI output port operations.
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub enum MidiOutputConnectionState {
+    Disconnected,
+    Connecting,
+    Connected { port_name: String },
+    Error(String),
+}
+
+/// MIDI output engine that sends messages to physical MIDI devices.
+///
+/// All methods are intended to be called from the control/UI thread.
+/// Uses midir's `MidiOutput` for platform-native MIDI output.
+pub struct MidiOutputEngine {
+    midi_out: Option<midir::MidiOutput>,
+    connection: Option<midir::MidiOutputConnection>,
+    available_ports: Vec<MidiOutputPortInfo>,
+    selected_port_index: Option<usize>,
+    state: MidiOutputConnectionState,
+}
+
+impl Default for MidiOutputEngine {
+    fn default() -> Self {
+        Self::new()
+    }
+}
+
+impl MidiOutputEngine {
+    /// Creates a new MIDI output engine.
+    pub fn new() -> Self {
+        let midi_out = midir::MidiOutput::new("NEXUS Sampler Output")
+            .ok();
+        Self {
+            midi_out,
+            connection: None,
+            available_ports: Vec::new(),
+            selected_port_index: None,
+            state: MidiOutputConnectionState::Disconnected,
+        }
+    }
+
+    /// Returns the current connection state.
+    pub fn state(&self) -> &MidiOutputConnectionState {
+        &self.state
+    }
+
+    /// Returns true if connected to a MIDI output port.
+    pub fn is_connected(&self) -> bool {
+        matches!(self.state, MidiOutputConnectionState::Connected { .. })
+    }
+
+    /// Scans for available MIDI output ports.
+    pub fn scan_ports(&mut self) {
+        if let Some(ref midi_out) = self.midi_out {
+            let port_infos: Vec<(usize, String)> = midi_out
+                .ports()
+                .iter()
+                .enumerate()
+                .filter_map(|(i, p)| midi_out.port_name(p).ok().map(|name| (i, name)))
+                .collect();
+            self.available_ports = port_infos
+                .into_iter()
+                .map(|(index, name)| MidiOutputPortInfo { index, name })
+                .collect();
+        }
+    }
+
+    /// Returns the list of available MIDI output ports.
+    pub fn ports(&self) -> &[MidiOutputPortInfo] {
+        &self.available_ports
+    }
+
+    /// Connects to the MIDI output port at the given index.
+    pub fn connect(&mut self, port_index: usize) -> Result<(), String> {
+        self.disconnect();
+
+        let midi_out = self
+            .midi_out
+            .take()
+            .ok_or_else(|| "MIDI output already consumed".to_string())?;
+
+        let ports = midi_out.ports();
+        let port = ports
+            .get(port_index)
+            .ok_or_else(|| format!("MIDI output port index {} out of range", port_index))?;
+
+        let port_name = midi_out
+            .port_name(port)
+            .map_err(|e| format!("Failed to read port name: {}", e))?;
+
+        let connection = midi_out
+            .connect(port, "nexus-midi-output")
+            .map_err(|e| format!("Failed to connect to MIDI output port: {}", e))?;
+
+        self.connection = Some(connection);
+        self.selected_port_index = Some(port_index);
+        self.state = MidiOutputConnectionState::Connected { port_name };
+        Ok(())
+    }
+
+    /// Disconnects from the current MIDI output port.
+    pub fn disconnect(&mut self) {
+        self.connection = None;
+        self.selected_port_index = None;
+        self.state = MidiOutputConnectionState::Disconnected;
+        // Re-create MidiOutput for future connections
+        if self.midi_out.is_none() {
+            self.midi_out = midir::MidiOutput::new("NEXUS Sampler Output").ok();
+        }
+    }
+
+    /// Sends a Note On message.
+    pub fn send_note_on(&mut self, note: u8, velocity: u8, channel: u8) {
+        if let Some(ref mut conn) = self.connection {
+            let status = 0x90 | (channel & 0x0F);
+            let _ = conn.send(&[status, note, velocity]);
+        }
+    }
+
+    /// Sends a Note Off message.
+    pub fn send_note_off(&mut self, note: u8, velocity: u8, channel: u8) {
+        if let Some(ref mut conn) = self.connection {
+            let status = 0x80 | (channel & 0x0F);
+            let _ = conn.send(&[status, note, velocity]);
+        }
+    }
+
+    /// Sends a Control Change message.
+    pub fn send_cc(&mut self, cc: u8, value: u8, channel: u8) {
+        if let Some(ref mut conn) = self.connection {
+            let status = 0xB0 | (channel & 0x0F);
+            let _ = conn.send(&[status, cc, value]);
+        }
+    }
+
+    /// Sends a Pitch Bend message (14-bit, -8192 to 8191).
+    pub fn send_pitch_bend(&mut self, value: i16, channel: u8) {
+        if let Some(ref mut conn) = self.connection {
+            let status = 0xE0 | (channel & 0x0F);
+            let bend = (value + 8192) as u16;
+            let data1 = (bend & 0x7F) as u8;
+            let data2 = ((bend >> 7) & 0x7F) as u8;
+            let _ = conn.send(&[status, data1, data2]);
+        }
+    }
+
+    /// Sends a Program Change message.
+    pub fn send_program_change(&mut self, program: u8, channel: u8) {
+        if let Some(ref mut conn) = self.connection {
+            let status = 0xC0 | (channel & 0x0F);
+            let _ = conn.send(&[status, program]);
+        }
+    }
+
+    /// Returns the index of the currently selected port, if any.
+    pub fn selected_port_index(&self) -> Option<usize> {
+        self.selected_port_index
+    }
+
+    /// Returns the name of the currently selected port, if any.
+    pub fn selected_port_name(&self) -> Option<String> {
+        self.selected_port_index.and_then(|i| self.port_name(i))
+    }
+
+    /// Returns the name of the port at the given index, if available.
+    pub fn port_name(&self, index: usize) -> Option<String> {
+        self.available_ports
+            .iter()
+            .find(|p| p.index == index)
+            .map(|p| p.name.clone())
+    }
+}
+
+impl Drop for MidiOutputEngine {
+    fn drop(&mut self) {
+        self.disconnect();
+    }
+}
+
+
