@@ -85,31 +85,14 @@ pub struct Theme {
     pub key_pressed: Color32,
 }
 
-impl Theme {
-    /// Cor da tecla tocável (alias para key_white, mantida por compatibilidade).
-    pub fn key_playable(&self) -> Color32 {
-        self.key_white
-    }
-
-    /// Traço de borda padrão.
-    pub fn border_stroke(&self) -> Stroke {
-        Stroke::new(1.0, self.border)
-    }
-
-    /// Traço de borda para elemento focado.
-    pub fn focused_stroke(&self) -> Stroke {
-        Stroke::new(1.5, self.border_focused)
-    }
-}
-
 /// Escala de espaçamento (em pixels).
 #[derive(Debug, Clone, Copy)]
 pub struct Spacing {
-    pub xs: f32,  // 4
-    pub sm: f32,  // 8
-    pub md: f32,  // 12
-    pub lg: f32,  // 16
-    pub xl: f32,  // 24
+    pub xs: f32, // 4
+    pub sm: f32, // 8
+    pub md: f32, // 12
+    pub lg: f32, // 16
+    pub xl: f32, // 24
     pub xxl: f32, // 32
 }
 
@@ -125,12 +108,12 @@ pub struct BorderRadius {
 /// Dimensões de controle.
 #[derive(Debug, Clone, Copy)]
 pub struct ControlDims {
-    pub button_height: f32,             // 28
-    pub input_height: f32,              // 24
-    pub slider_height: f32,             // 16
-    pub icon_size: f32,                 // 16
-    pub keyboard_key_width: f32,        // 24
-    pub keyboard_key_height: f32,       // 110
+    pub button_height: f32,   // 28
+    pub input_height: f32,    // 24
+    pub slider_height: f32,   // 16
+    pub icon_size: f32,       // 16
+    pub keyboard_key_width: f32,   // 24
+    pub keyboard_key_height: f32,  // 110
     pub keyboard_black_key_width: f32,  // 15
     pub keyboard_black_key_height: f32, // 70
 }
@@ -143,6 +126,57 @@ pub struct Typography {
     pub heading: FontId,
     pub heading_small: FontId,
     pub mono: FontId,
+}
+
+/// Acessório de tokens de design para uso em componentes.
+#[derive(Debug, Clone, Default)]
+pub struct DesignTokens {
+    pub theme: Theme,
+    pub spacing: Spacing,
+    pub border_radius: BorderRadius,
+    pub control_dims: ControlDims,
+    pub typography: Typography,
+}
+
+impl DesignTokens {
+    pub fn new() -> Self {
+        Self::default()
+    }
+
+    /// Cor de borda padrão.
+    pub fn border_stroke(&self) -> Stroke {
+        Stroke::new(1.0, self.theme.border)
+    }
+
+    /// Cor de borda para elemento focado.
+    pub fn focused_stroke(&self) -> Stroke {
+        Stroke::new(1.5, self.theme.border_focused)
+    }
+
+    /// Cor da tecla dada a categoria.
+    pub fn key_color(&self, category: KeyColorCategory) -> Color32 {
+        match category {
+            KeyColorCategory::OutOfRange => self.theme.key_out_of_range,
+            KeyColorCategory::Playable => self.theme.key_white,
+            KeyColorCategory::Keyswitch => self.theme.key_keyswitch,
+            KeyColorCategory::Special => self.theme.key_special,
+            KeyColorCategory::Selected => self.theme.key_selected,
+            KeyColorCategory::Activity => self.theme.key_activity,
+            KeyColorCategory::Pressed => self.theme.key_pressed,
+        }
+    }
+}
+
+/// Categoria de cor de tecla MIDI.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub enum KeyColorCategory {
+    OutOfRange,
+    Playable,
+    Keyswitch,
+    Special,
+    Selected,
+    Activity,
+    Pressed,
 }
 
 impl Default for Theme {
@@ -246,6 +280,7 @@ impl Theme {
         style.spacing.window_margin = egui::Vec2::splat(8.0);
         ctx.set_style(style);
     }
+}
 
 impl Default for Spacing {
     fn default() -> Self {
@@ -298,57 +333,6 @@ impl Default for Typography {
     }
 }
 
-/// Acessório de tokens de design para uso em componentes.
-#[derive(Debug, Clone, Default)]
-pub struct DesignTokens {
-    pub theme: Theme,
-    pub spacing: Spacing,
-    pub border_radius: BorderRadius,
-    pub control_dims: ControlDims,
-    pub typography: Typography,
-}
-
-impl DesignTokens {
-    pub fn new() -> Self {
-        Self::default()
-    }
-
-    /// Cor de borda padrão.
-    pub fn border_stroke(&self) -> Stroke {
-        Stroke::new(1.0, self.theme.border)
-    }
-
-    /// Cor de borda para elemento focado.
-    pub fn focused_stroke(&self) -> Stroke {
-        Stroke::new(1.5, self.theme.border_focused)
-    }
-
-    /// Cor da tecla dada a categoria.
-    pub fn key_color(&self, category: KeyColorCategory) -> Color32 {
-        match category {
-            KeyColorCategory::OutOfRange => self.theme.key_out_of_range,
-            KeyColorCategory::Playable => self.theme.key_white,
-            KeyColorCategory::Keyswitch => self.theme.key_keyswitch,
-            KeyColorCategory::Special => self.theme.key_special,
-            KeyColorCategory::Selected => self.theme.key_selected,
-            KeyColorCategory::Activity => self.theme.key_activity,
-            KeyColorCategory::Pressed => self.theme.key_pressed,
-        }
-    }
-}
-
-/// Categoria de cor de tecla MIDI.
-#[derive(Debug, Clone, Copy, PartialEq, Eq)]
-pub enum KeyColorCategory {
-    OutOfRange,
-    Playable,
-    Keyswitch,
-    Special,
-    Selected,
-    Activity,
-    Pressed,
-}
-
 #[cfg(test)]
 mod tests {
     use super::*;
@@ -356,11 +340,24 @@ mod tests {
     #[test]
     fn theme_default_has_all_tokens() {
         let theme = Theme::default();
-        // Verify no zero/default colors (all set deliberately)
         assert_ne!(theme.bg_main, Color32::TRANSPARENT);
         assert_ne!(theme.text_primary, Color32::TRANSPARENT);
         assert_ne!(theme.accent, Color32::TRANSPARENT);
         assert_ne!(theme.error, Color32::TRANSPARENT);
+    }
+
+    #[test]
+    fn theme_dark_and_light_have_different_colors() {
+        let dark = Theme::dark();
+        let light = Theme::light();
+        assert_ne!(dark.bg_main, light.bg_main);
+        assert_ne!(dark.text_primary, light.text_primary);
+    }
+
+    #[test]
+    fn theme_variant_labels() {
+        assert_eq!(ThemeVariant::Dark.label(), "Escuro");
+        assert_eq!(ThemeVariant::Light.label(), "Claro");
     }
 
     #[test]
