@@ -37,62 +37,49 @@ impl LibraryManager {
         }
     }
 
-    /// Add a library directory and scan for instruments.
+    /// Add a library directory and scan for instruments (synchronous).
+    ///
+    /// Duplicates are skipped: registering the same directory twice is a
+    /// no-op.
     pub fn add_library_dir(&mut self, dir: PathBuf) {
-        if self.library_dirs.iter().any(|d| d == &dir) {
+        if self.has_library_dir(&dir) {
             return; // Already registered
         }
-        self.library_dirs.push(dir.clone());
-        self.scan_directory(&dir);
+        let mut paths = Vec::new();
+        Self::collect_supported_files(&dir, &mut paths);
+        let cover = crate::ui::shared::cover::find_cover_in_dir(&dir);
+        self.register_library(&dir, cover, paths);
     }
 
-    /// Remove a library directory.
-    pub fn remove_library_dir(&mut self, dir: &PathBuf) {
-        self.library_dirs.retain(|d| d != dir);
-        // Instruments from this dir would need to be removed too;
-        // for now we mark them by path prefix.
-        self.collection
-            .instruments
-            .retain(|i| !i.file_path.starts_with(dir));
+    /// Whether a directory is already registered as a library.
+    pub fn has_library_dir(&self, dir: &std::path::Path) -> bool {
+        self.library_dirs.iter().any(|d| d == dir)
     }
 
-    /// Scan a directory recursively for supported instrument files.
-    fn scan_directory(&mut self, dir: &PathBuf) {
-        if let Ok(entries) = std::fs::read_dir(dir) {
-            for entry in entries.flatten() {
-                let path = entry.path();
-                if path.is_dir() {
-                    self.scan_directory(&path);
-                } else if let Some(ext) = path.extension().and_then(|e| e.to_str()) {
-                    if SUPPORTED_EXTENSIONS.contains(&ext.to_lowercase().as_str()) {
-                        self.register_instrument_from_path(&path);
-                    }
-                }
-            }
+    /// Register a scanned folder as a library.
+    ///
+    /// One [`Library`] per folder (named after the folder, with the cover
+    /// art when present); one [`BrowserInstrument`] per compatible file.
+    /// Returns the number of instruments actually added — duplicates (same
+    /// directory or same file path) are skipped.
+    pub fn register_library(
+        &mut self,
+        dir: &PathBuf,
+        cover: Option<PathBuf>,
+        instrument_paths: Vec<PathBuf>,
+    ) -> usize {
+        if self.has_library_dir(dir) {
+            return 0;
         }
-    }
 
-    /// Register a single instrument file path into the collection.
-    fn register_instrument_from_path(&mut self, path: &PathBuf) {
-        let path_str = path.to_string_lossy().to_string();
-        let format = self
-            .detector
-            .detect_from_extension(&path_str)
-            .map(|f| format!("{:?}", f))
-            .unwrap_or_else(|| "Unknown".to_string());
-
-        let name = path
+        let dir_str = dir.to_string_lossy().to_string();
+        let lib_name = dir
             .file_name()
             .and_then(|n| n.to_str())
-            .unwrap_or("Unknown")
+            .unwrap_or("Biblioteca")
             .to_string();
-
-        let instrument_id = format!(
-            "inst_{}",
-            path_str
-                .bytes()
-                .fold(0u64, |acc, b| acc.wrapping_add(b as u64) * 31)
-        );
+        let lib_id = format!("lib_{}", hash_str(&dir_str));
+        let category_id = format!("cat_{}", lib_id);
 
         let creator = self
             .collection
@@ -107,47 +94,86 @@ impl LibraryManager {
                 library_ids: vec![],
             });
 
-        let library_id = format!("lib_{}", instrument_id);
-        let library = Library {
-            id: library_id.clone(),
+        let mut library = Library {
+            id: lib_id.clone(),
             creator_id: creator.id.clone(),
-            name: "Unknown Library".to_string(),
-            cover_path: None,
+            name: lib_name,
+            cover_path: cover,
             description: None,
-            category_ids: vec![],
-            instrument_ids: vec![instrument_id.clone()],
+            category_ids: vec![category_id.clone()],
+            instrument_ids: Vec::new(),
         };
-
-        let category_id = format!("cat_{}", instrument_id);
-        let category = Category {
+        let mut category = Category {
             id: category_id.clone(),
-            library_id: library_id.clone(),
-            name: "Uncategorized".to_string(),
-            instrument_ids: vec![instrument_id.clone()],
+            library_id: lib_id.clone(),
+            name: "Todos".to_string(),
+            instrument_ids: Vec::new(),
         };
 
-        let browser_instrument = BrowserInstrument {
-            id: instrument_id.clone(),
-            category_id,
-            name,
-            instrument_type: "Sample".to_string(),
-            format,
-            library_id,
-            creator_id: creator.id.clone(),
-            file_path: path.clone(),
-            articulation_names: vec![],
-        };
+        let mut added = 0usize;
+        for path in instrument_paths {
+            // Skip duplicate files (same path already registered)
+            if self.collection.instruments.iter().any(|i| i.file_path == path) {
+                continue;
+            }
+            let path_str = path.to_string_lossy().to_string();
+            let format = self
+                .detector
+                .detect_from_extension(&path_str)
+                .map(|f| format!("{:?}", f))
+                .unwrap_or_else(|| "Unknown".to_string());
+            let name = path
+                .file_stem()
+                .and_then(|n| n.to_str())
+                .unwrap_or("Unknown")
+                .to_string();
+            let instrument_id = format!("inst_{}", hash_str(&path_str));
 
-        // Only add if not already present
-        if !self
-            .collection
+            self.collection.instruments.push(BrowserInstrument {
+                id: instrument_id.clone(),
+                category_id: category_id.clone(),
+                name,
+                instrument_type: "Sample".to_string(),
+                format,
+                library_id: lib_id.clone(),
+                creator_id: creator.id.clone(),
+                file_path: path,
+                articulation_names: vec![],
+            });
+            library.instrument_ids.push(instrument_id.clone());
+            category.instrument_ids.push(instrument_id);
+            added += 1;
+        }
+
+        self.collection.libraries.push(library);
+        self.collection.categories.push(category);
+        self.library_dirs.push(dir.clone());
+        added
+    }
+
+    /// Remove a library directory.
+    pub fn remove_library_dir(&mut self, dir: &PathBuf) {
+        self.library_dirs.retain(|d| d != dir);
+        // Instruments from this dir would need to be removed too;
+        // for now we mark them by path prefix.
+        self.collection
             .instruments
-            .iter()
-            .any(|i| i.file_path == *path)
-        {
-            self.collection.instruments.push(browser_instrument);
-            self.collection.libraries.push(library);
-            self.collection.categories.push(category);
+            .retain(|i| !i.file_path.starts_with(dir));
+    }
+
+    /// Recursively collect supported instrument files under `dir`.
+    fn collect_supported_files(dir: &PathBuf, paths: &mut Vec<PathBuf>) {
+        if let Ok(entries) = std::fs::read_dir(dir) {
+            for entry in entries.flatten() {
+                let path = entry.path();
+                if path.is_dir() {
+                    Self::collect_supported_files(&path, paths);
+                } else if let Some(ext) = path.extension().and_then(|e| e.to_str()) {
+                    if SUPPORTED_EXTENSIONS.contains(&ext.to_lowercase().as_str()) {
+                        paths.push(path);
+                    }
+                }
+            }
         }
     }
 
@@ -162,9 +188,48 @@ impl LibraryManager {
     }
 }
 
+/// Stable hash for id generation (deterministic across runs).
+fn hash_str(s: &str) -> u64 {
+    s.bytes().fold(0u64, |acc, b| acc.wrapping_add(b as u64) * 31)
+}
+
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn register_library_creates_one_library_per_folder() {
+        let mut manager = LibraryManager::new();
+        let dir = PathBuf::from("/samples/Piano Grandes");
+        let paths = vec![PathBuf::from("/samples/Piano Grandes/piano.wav")];
+        let added = manager.register_library(&dir, None, paths);
+        assert_eq!(added, 1);
+        assert_eq!(manager.collection.libraries.len(), 1);
+        assert_eq!(manager.collection.libraries[0].name, "Piano Grandes");
+        assert_eq!(manager.collection.instruments.len(), 1);
+
+        // Re-registering the same folder must not duplicate
+        let added = manager.register_library(
+            &dir,
+            None,
+            vec![PathBuf::from("/samples/Piano Grandes/piano.wav")],
+        );
+        assert_eq!(added, 0);
+        assert_eq!(manager.collection.libraries.len(), 1);
+        assert!(manager.has_library_dir(&dir));
+    }
+
+    #[test]
+    fn register_library_skips_duplicate_files() {
+        let mut manager = LibraryManager::new();
+        let dir = PathBuf::from("/samples/Lib");
+        let path = PathBuf::from("/samples/Lib/a.wav");
+        manager.register_library(&dir, None, vec![path.clone()]);
+        // Different folder, same file path: instrument must not duplicate
+        let other = PathBuf::from("/samples/Outra");
+        let added = manager.register_library(&other, None, vec![path]);
+        assert_eq!(added, 0);
+    }
 
     #[test]
     fn library_manager_default() {
