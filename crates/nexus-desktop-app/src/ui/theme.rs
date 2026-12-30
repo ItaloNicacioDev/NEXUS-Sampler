@@ -5,12 +5,36 @@
 
 use egui::{Color32, FontId, Stroke};
 
+/// Visual theme variant.
+#[derive(Debug, Clone, Copy, PartialEq, Eq, serde::Serialize, serde::Deserialize)]
+pub enum ThemeVariant {
+    Dark,
+    Light,
+}
+
+impl Default for ThemeVariant {
+    fn default() -> Self {
+        Self::Dark
+    }
+}
+
+impl ThemeVariant {
+    pub fn label(self) -> &'static str {
+        match self {
+            ThemeVariant::Dark => "Escuro",
+            ThemeVariant::Light => "Claro",
+        }
+    }
+}
+
 /// Core color palette for the NEXUS UI.
 ///
 /// Inspired by graphite, charcoal, and black-blue. Moderate contrast,
 /// professional aesthetic for music production software.
-#[derive(Debug, Clone)]
+#[derive(Debug, Clone, serde::Serialize, serde::Deserialize)]
 pub struct Theme {
+    /// Variant (dark/light).
+    pub variant: ThemeVariant,
     /// Background principal da janela.
     pub bg_main: Color32,
     /// Background secundário para painéis e grupos.
@@ -123,7 +147,15 @@ pub struct Typography {
 
 impl Default for Theme {
     fn default() -> Self {
+        Self::dark()
+    }
+}
+
+impl Theme {
+    /// Dark theme (padrão do NEXUS).
+    pub fn dark() -> Self {
         Self {
+            variant: ThemeVariant::Dark,
             bg_main: Color32::from_rgb(18, 18, 20),
             bg_panel: Color32::from_rgb(26, 26, 30),
             bg_active: Color32::from_rgb(40, 40, 46),
@@ -150,7 +182,70 @@ impl Default for Theme {
             key_pressed: Color32::from_rgb(255, 255, 255),
         }
     }
-}
+
+    /// Light theme (alternativa clara).
+    pub fn light() -> Self {
+        Self {
+            variant: ThemeVariant::Light,
+            bg_main: Color32::from_rgb(240, 240, 242),
+            bg_panel: Color32::from_rgb(225, 225, 228),
+            bg_active: Color32::from_rgb(200, 200, 205),
+            bg_hover: Color32::from_rgb(215, 215, 218),
+            bg_surface: Color32::from_rgb(210, 210, 213),
+            bg_surface_elevated: Color32::from_rgb(195, 195, 198),
+            border: Color32::from_rgb(160, 160, 165),
+            border_focused: Color32::from_rgb(60, 100, 160),
+            text_primary: Color32::from_rgb(40, 40, 45),
+            text_secondary: Color32::from_rgb(100, 100, 105),
+            text_disabled: Color32::from_rgb(150, 150, 155),
+            accent: Color32::from_rgb(60, 100, 160),
+            accent_hover: Color32::from_rgb(40, 80, 130),
+            success: Color32::from_rgb(60, 140, 80),
+            warning: Color32::from_rgb(180, 130, 40),
+            error: Color32::from_rgb(180, 60, 60),
+            key_white: Color32::from_rgb(250, 250, 250),
+            key_black: Color32::from_rgb(30, 30, 32),
+            key_keyswitch: Color32::from_rgb(180, 50, 50),
+            key_special: Color32::from_rgb(50, 100, 180),
+            key_selected: Color32::from_rgb(190, 160, 40),
+            key_activity: Color32::from_rgb(60, 160, 80),
+            key_out_of_range: Color32::from_rgb(100, 100, 105),
+            key_pressed: Color32::from_rgb(255, 255, 255),
+        }
+    }
+
+    /// Applies this theme to the egui context (visual styles).
+    pub fn apply_to_ctx(&self, ctx: &egui::Context) {
+        let mut style = (*ctx.style()).clone();
+        style.visuals.panel_fill = self.bg_panel;
+        style.visuals.window_fill = self.bg_main;
+        style.visuals.widgets.nonactive.bg_fill = self.bg_panel;
+        style.visuals.widgets.active.bg_fill = self.bg_active;
+        style.visuals.widgets.hovered.bg_fill = self.bg_hover;
+        style.visuals.widgets.inactive.bg_fill = self.bg_panel;
+        style.visuals.widgets.inactive.fg_color = self.text_secondary;
+        style.visuals.widgets.nonactive.fg_color = self.text_primary;
+        style.visuals.widgets.active.fg_color = self.text_primary;
+        style.visuals.widgets.hovered.fg_color = self.text_primary;
+        style.visuals.selection.bg_fill = self.accent;
+        style.visuals.selection.stroke = self.focused_stroke();
+        style.visuals.hyperlink_color = self.accent;
+        style.visuals.faint_bg_color = self.bg_surface;
+        style.visuals.extreme_bg_color = self.bg_main;
+        style.visuals.code_bg_color = self.bg_surface;
+        style.visuals.warn_bg_color = self.warning;
+        style.visuals.error_bg_color = self.error;
+        style.visuals.window_stroke = self.border_stroke();
+        style.visuals.window_corner_radius = egui::CornerRadius::same(4.0);
+        style.visuals.window_shadow = egui::epaint::Shadow {
+            extrusion: 8.0,
+            color: Color32::from_rgb(0, 0, 0).linear_multiply(0.4),
+        };
+        style.spacing.button_padding = egui::Vec2::splat(8.0);
+        style.spacing.item_spacing = egui::Vec2::new(8.0, 4.0);
+        style.spacing.window_margin = egui::Vec2::splat(8.0);
+        ctx.set_style(style);
+    }
 
 impl Default for Spacing {
     fn default() -> Self {
