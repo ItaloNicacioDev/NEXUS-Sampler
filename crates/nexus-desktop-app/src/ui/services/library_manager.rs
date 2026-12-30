@@ -10,7 +10,7 @@ use nexus_instrument_engine::FormatDetector;
 use std::path::PathBuf;
 
 /// Supported instrument file extensions.
-const SUPPORTED_EXTENSIONS: &[&str] = &[
+pub const SUPPORTED_EXTENSIONS: &[&str] = &[
     "wav", "aiff", "aif", "flac", "sfz", "dspreset", "nki", "nkm", "nkx", "nkc", "ncw", "nicnt",
     "ewi", "opus",
 ];
