@@ -615,8 +615,8 @@ impl MidiMappingEngine {
 
 /// Main instrument engine that orchestrates loading, mapping, and playback.
 pub struct InstrumentEngine {
-    registry: Arc<InstrumentRegistry>,
-    resolver: Arc<SampleResolver>,
+    registry: InstrumentRegistry,
+    resolver: SampleResolver,
     detector: FormatDetector,
     mapping_engine: Arc<Mutex<SampleMappingEngine>>,
     articulation_engine: Arc<Mutex<ArticulationEngine>>,
@@ -632,8 +632,8 @@ impl Default for InstrumentEngine {
 impl InstrumentEngine {
     pub fn new() -> Self {
         Self {
-            registry: Arc::new(InstrumentRegistry::new()),
-            resolver: Arc::new(SampleResolver::new()),
+            registry: InstrumentRegistry::new(),
+            resolver: SampleResolver::new(),
             detector: FormatDetector,
             mapping_engine: Arc::new(Mutex::new(SampleMappingEngine::new())),
             articulation_engine: Arc::new(Mutex::new(ArticulationEngine::new())),
@@ -676,14 +676,14 @@ impl InstrumentEngine {
 
     /// Find zone for a note/velocity.
     pub fn find_zone(&self, instrument_id: InstrumentId, note: u8, velocity: u8) -> Option<MappedZone> {
-        let instrument = self.registry.get(instrument_id)?;
+        let _instrument = self.registry.get(instrument_id)?;
         let mapping_engine = self.mapping_engine.lock().unwrap();
         mapping_engine.find_zone(note, velocity).cloned()
     }
 
     /// Find velocity layer for a velocity.
     pub fn find_velocity_layer(&self, instrument_id: InstrumentId, velocity: u8) -> Option<MappedVelocityLayer> {
-        let instrument = self.registry.get(instrument_id)?;
+        let _instrument = self.registry.get(instrument_id)?;
         let mapping_engine = self.mapping_engine.lock().unwrap();
         mapping_engine.find_velocity_layer(velocity).cloned()
     }
@@ -704,8 +704,9 @@ impl InstrumentEngine {
 
     /// Switch articulation by name.
     pub fn switch_articulation(&self, instrument_id: InstrumentId, name: &str) -> bool {
-        let instrument = self.registry.get(instrument_id)?;
-        let _instrument = instrument;
+        if self.registry.get(instrument_id).is_none() {
+            return false;
+        }
         self.articulation_engine.lock().unwrap().switch_articulation(name)
     }
 
@@ -725,15 +726,17 @@ impl InstrumentEngine {
 
     /// Get all parameter values.
     pub fn get_all_parameters(&self, instrument_id: InstrumentId) -> HashMap<String, f32> {
-        let instrument = self.registry.get(instrument_id)?;
-        let _instrument = instrument;
+        if self.registry.get(instrument_id).is_none() {
+            return HashMap::new();
+        }
         self.midi_mapping_engine.lock().unwrap().get_all_parameters().clone()
     }
 
     /// Reset a Round Robin group.
     pub fn reset_round_robin_group(&self, instrument_id: InstrumentId, group_name: &str) {
-        let instrument = self.registry.get(instrument_id)?;
-        let _instrument = instrument;
+        if self.registry.get(instrument_id).is_none() {
+            return;
+        }
         self.mapping_engine.lock().unwrap().reset_round_robin_group(group_name);
     }
 
