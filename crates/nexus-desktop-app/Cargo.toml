@@ -20,6 +20,7 @@ nexus-effects-engine = { workspace = true }
 nexus-routing-engine = { workspace = true }
 nexus-library-manager = { workspace = true }
 nexus-settings = { workspace = true }
+nexus-instrument-engine = { workspace = true }
 cpal = { workspace = true }
 egui = { workspace = true }
 eframe = { workspace = true }
@@ -27,3 +28,5 @@ crossbeam-channel = { workspace = true }
 atomic-float = { workspace = true }
 rfd = { workspace = true }
 midir = { workspace = true }
+serde = { workspace = true, features = ["derive"] }
+serde_json = { workspace = true }
