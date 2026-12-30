@@ -2583,7 +2583,6 @@ dependencies = [
  "nexus-eastwest-compat",
  "nexus-format-readers",
  "nexus-kontakt-compat",
- "nexus-sample-engine",
  "serde",
 ]
 
