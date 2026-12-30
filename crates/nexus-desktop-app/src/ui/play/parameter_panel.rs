@@ -153,7 +153,11 @@ impl ParameterPanel {
         engine: &InstrumentEngine,
         instrument_id: InstrumentId,
     ) {
-        ui.heading(egui::RichText::new("Parameters").strong().color(theme.text_primary));
+        ui.heading(
+            egui::RichText::new("Parameters")
+                .strong()
+                .color(theme.text_primary),
+        );
         ui.separator();
 
         egui::Grid::new("parameter_grid")
@@ -164,25 +168,17 @@ impl ParameterPanel {
                     let param = &self.parameters[i];
                     let kind = param.kind;
 
-                    ui.label(
-                        egui::RichText::new(&param.name)
-                            .color(theme.text_primary),
-                    );
+                    ui.label(egui::RichText::new(&param.name).color(theme.text_primary));
 
                     // Slider for value
                     let mut value = param.value;
                     let response = ui.add(
-                        egui::Slider::new(&mut value, param.min..=param.max)
-                            .show_value(false),
+                        egui::Slider::new(&mut value, param.min..=param.max).show_value(false),
                     );
                     if response.changed() {
                         self.parameters[i].value = value;
                         if let ParameterKind::Cc(cc_num) = kind {
-                            let _ = engine.process_cc(
-                                instrument_id,
-                                cc_num,
-                                (value * 127.0) as u8,
-                            );
+                            let _ = engine.process_cc(instrument_id, cc_num, (value * 127.0) as u8);
                         }
                     }
 
@@ -197,11 +193,14 @@ impl ParameterPanel {
 
         ui.add_space(8.0);
         ui.horizontal(|ui| {
-            if ui.button(if self.show_numeric_input {
-                "Ocultar entrada numérica"
-            } else {
-                "Entrada numérica"
-            }).clicked() {
+            if ui
+                .button(if self.show_numeric_input {
+                    "Ocultar entrada numérica"
+                } else {
+                    "Entrada numérica"
+                })
+                .clicked()
+            {
                 self.show_numeric_input = !self.show_numeric_input;
             }
         });
