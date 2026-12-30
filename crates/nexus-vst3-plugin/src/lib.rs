@@ -11,10 +11,9 @@
 
 #![warn(missing_docs)]
 
-mod vst3_ffi;
+pub mod vst3_ffi;
 mod vst3_plugin;
 
-use crate::vst3_ffi::{GetPluginFactory as _, PLUGIN_NAME, PLUGIN_VENDOR, PLUGIN_VERSION};
 use crate::vst3_plugin::{NexusController, NexusProcessor};
 use nexus_audio_engine::AudioEngineConfig;
 use nexus_core::{cc, CoreError, CoreResult, MidiMessage, Sample};
