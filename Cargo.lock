@@ -2651,6 +2651,7 @@ dependencies = [
  "arc-swap",
  "atomic_float",
  "crossbeam-channel",
+ "egui",
  "nexus-audio-engine",
  "nexus-core",
  "nexus-midi-engine",
