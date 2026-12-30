@@ -515,22 +515,37 @@ impl eframe::App for DesktopApp {
             .collect();
         for path in dropped_files {
             if self.loader.is_loading() {
-                self.notifications.warning("Já há um carregamento em andamento".to_string());
+                self.notifications
+                    .warning("Já há um carregamento em andamento".to_string());
                 continue;
             }
-            let ext = path.extension().and_then(|e| e.to_str()).unwrap_or("").to_lowercase();
+            let ext = path
+                .extension()
+                .and_then(|e| e.to_str())
+                .unwrap_or("")
+                .to_lowercase();
             let supported = matches!(
                 ext.as_str(),
-                "wav" | "aiff" | "aif" | "flac" | "sfz" | "dspreset" | "nki" | "nkm" | "ncw" | "nicnt" | "ewi" | "opus"
+                "wav"
+                    | "aiff"
+                    | "aif"
+                    | "flac"
+                    | "sfz"
+                    | "dspreset"
+                    | "nki"
+                    | "nkm"
+                    | "ncw"
+                    | "nicnt"
+                    | "ewi"
+                    | "opus"
             );
             if supported {
                 self.load_instrument_async(path.clone());
-                self.notifications.info(format!("Carregando: {}", path.display()));
+                self.notifications
+                    .info(format!("Carregando: {}", path.display()));
             } else {
-                self.notifications.error(format!(
-                    "Formato não suportado: {}",
-                    path.display()
-                ));
+                self.notifications
+                    .error(format!("Formato não suportado: {}", path.display()));
             }
         }
 
