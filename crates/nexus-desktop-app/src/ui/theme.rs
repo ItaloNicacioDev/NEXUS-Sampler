@@ -1,76 +1,139 @@
-//! Visual theme for NEXUS Sampler.
+//! Visual theme and design tokens for NEXUS Sampler.
 //!
-//! Professional dark aesthetic inspired by graphite and charcoal,
-//! with balanced contrast and a consistent token system.
+//! All visual values are centralized here as design tokens. No component
+//! should invent colors, spacing, or dimensions arbitrarily.
 
-use egui::{Color32, Stroke};
+use egui::{Color32, FontId, Stroke};
 
 /// Core color palette for the NEXUS UI.
 ///
-/// All colors are deliberate choices for a professional music production
-/// application. No arbitrary gradients or decorative washes.
+/// Inspired by graphite, charcoal, and black-blue. Moderate contrast,
+/// professional aesthetic for music production software.
+#[derive(Debug, Clone)]
 pub struct Theme {
-    /// Background for the main window.
+    /// Background principal da janela.
     pub bg_main: Color32,
-    /// Background for panels and groups.
+    /// Background secundário para painéis e grupos.
     pub bg_panel: Color32,
-    /// Background for active/selected items.
-    pub bg_active: Color32,
-    /// Background for hovered items.
-    pub bg_hover: Color32,
-    /// Primary text color.
-    pub text_primary: Color32,
-    /// Secondary text (muted, labels).
-    pub text_secondary: Color32,
-    /// Accent color for primary actions.
-    pub accent: Color32,
-    /// Accent hover state.
-    pub accent_hover: Color32,
-    /// Border color for panels and inputs.
+    /// Surface elevada (modal, dropdown, tooltip).
+    pub bg_surface: Color32,
+    /// Surface ainda mais elevada (notificação, popover).
+    pub bg_surface_elevated: Color32,
+    /// Cor de borda padrão.
     pub border: Color32,
-    /// Border color for focused elements.
+    /// Cor de borda para elemento focado.
     pub border_focused: Color32,
-    /// Success / positive state.
+    /// Texto primário.
+    pub text_primary: Color32,
+    /// Texto secundário (rótulos, legendas).
+    pub text_secondary: Color32,
+    /// Texto desativado.
+    pub text_disabled: Color32,
+    /// Cor de destaque para ações primárias.
+    pub accent: Color32,
+    /// Cor de destaque no estado hover.
+    pub accent_hover: Color32,
+    /// Estado de sucesso.
     pub success: Color32,
-    /// Warning state.
+    /// Estado de aviso.
     pub warning: Color32,
-    /// Error / negative state.
+    /// Estado de erro.
     pub error: Color32,
-    /// Key color: playable notes (main).
-    pub key_playable: Color32,
-    /// Key color: white keys.
+    /// Cor da tecla: notas tocáveis (branca).
     pub key_white: Color32,
-    /// Key color: black keys.
+    /// Cor da tecla preta.
     pub key_black: Color32,
-    /// Key color: keyswitch (red).
+    /// Cor da tecla: keyswitch (vermelho).
     pub key_keyswitch: Color32,
-    /// Key color: special / alternate mapping (blue).
+    /// Cor da tecla: mapeamento especial (azul).
     pub key_special: Color32,
-    /// Key color: selection / highlight (yellow).
+    /// Cor da tecla: seleção/destaque (amarelo).
     pub key_selected: Color32,
-    /// Key color: MIDI activity (green).
+    /// Cor da tecla: atividade MIDI (verde).
     pub key_activity: Color32,
-    /// Key color: out of range (gray).
+    /// Cor da tecla: fora do alcance (cinza).
     pub key_out_of_range: Color32,
+    /// Cor da tecla pressionada (sobreposta).
+    pub key_pressed: Color32,
+}
+
+impl Theme {
+    /// Cor da tecla tocável (alias para key_white, mantida por compatibilidade).
+    pub fn key_playable(&self) -> Color32 {
+        self.key_white
+    }
+
+    /// Traço de borda padrão.
+    pub fn border_stroke(&self) -> Stroke {
+        Stroke::new(1.0, self.border)
+    }
+
+    /// Traço de borda para elemento focado.
+    pub fn focused_stroke(&self) -> Stroke {
+        Stroke::new(1.5, self.border_focused)
+    }
+}
+
+/// Escala de espaçamento (em pixels).
+#[derive(Debug, Clone, Copy)]
+pub struct Spacing {
+    pub xs: f32, // 4
+    pub sm: f32, // 8
+    pub md: f32, // 12
+    pub lg: f32, // 16
+    pub xl: f32, // 24
+    pub xxl: f32, // 32
+}
+
+/// Raio de borda.
+#[derive(Debug, Clone, Copy)]
+pub struct BorderRadius {
+    pub sm: f32, // 2
+    pub md: f32, // 4
+    pub lg: f32, // 6
+    pub xl: f32, // 8
+}
+
+/// Dimensões de controle.
+#[derive(Debug, Clone, Copy)]
+pub struct ControlDims {
+    pub button_height: f32,   // 28
+    pub input_height: f32,    // 24
+    pub slider_height: f32,   // 16
+    pub icon_size: f32,       // 16
+    pub keyboard_key_width: f32,   // 24
+    pub keyboard_key_height: f32,  // 110
+    pub keyboard_black_key_width: f32,  // 15
+    pub keyboard_black_key_height: f32, // 70
+}
+
+/// Tipografia.
+#[derive(Debug, Clone)]
+pub struct Typography {
+    pub body: FontId,
+    pub body_small: FontId,
+    pub heading: FontId,
+    pub heading_small: FontId,
+    pub mono: FontId,
 }
 
 impl Default for Theme {
     fn default() -> Self {
         Self {
-            bg_main: Color32::from_rgb(18, 18, 20), // almost black, graphite
-            bg_panel: Color32::from_rgb(26, 26, 30), // charcoal panel
-            bg_active: Color32::from_rgb(40, 40, 46), // active selection
-            bg_hover: Color32::from_rgb(34, 34, 40), // hover state
+            bg_main: Color32::from_rgb(18, 18, 20),
+            bg_panel: Color32::from_rgb(26, 26, 30),
+            bg_surface: Color32::from_rgb(32, 32, 38),
+            bg_surface_elevated: Color32::from_rgb(40, 40, 48),
+            border: Color32::from_rgb(55, 55, 62),
+            border_focused: Color32::from_rgb(120, 160, 210),
             text_primary: Color32::from_rgb(230, 230, 235),
             text_secondary: Color32::from_rgb(150, 150, 160),
-            accent: Color32::from_rgb(120, 160, 210), // professional blue-gray
+            text_disabled: Color32::from_rgb(90, 90, 98),
+            accent: Color32::from_rgb(120, 160, 210),
             accent_hover: Color32::from_rgb(150, 185, 230),
-            border: Color32::from_rgb(60, 60, 70),
-            border_focused: Color32::from_rgb(120, 160, 210),
             success: Color32::from_rgb(100, 200, 120),
             warning: Color32::from_rgb(220, 180, 80),
             error: Color32::from_rgb(220, 90, 90),
-            key_playable: Color32::from_rgb(240, 240, 245),
             key_white: Color32::from_rgb(245, 245, 248),
             key_black: Color32::from_rgb(20, 20, 22),
             key_keyswitch: Color32::from_rgb(220, 80, 80),
@@ -78,16 +141,155 @@ impl Default for Theme {
             key_selected: Color32::from_rgb(230, 200, 80),
             key_activity: Color32::from_rgb(100, 220, 120),
             key_out_of_range: Color32::from_rgb(50, 50, 55),
+            key_pressed: Color32::from_rgb(255, 255, 255),
         }
     }
 }
 
-/// Default stroke for borders.
-pub fn border_stroke(theme: &Theme) -> Stroke {
-    Stroke::new(1.0, theme.border)
+impl Default for Spacing {
+    fn default() -> Self {
+        Self {
+            xs: 4.0,
+            sm: 8.0,
+            md: 12.0,
+            lg: 16.0,
+            xl: 24.0,
+            xxl: 32.0,
+        }
+    }
 }
 
-/// Focused stroke for active elements.
-pub fn focused_stroke(theme: &Theme) -> Stroke {
-    Stroke::new(1.5, theme.border_focused)
+impl Default for BorderRadius {
+    fn default() -> Self {
+        Self {
+            sm: 2.0,
+            md: 4.0,
+            lg: 6.0,
+            xl: 8.0,
+        }
+    }
+}
+
+impl Default for ControlDims {
+    fn default() -> Self {
+        Self {
+            button_height: 28.0,
+            input_height: 24.0,
+            slider_height: 16.0,
+            icon_size: 16.0,
+            keyboard_key_width: 24.0,
+            keyboard_key_height: 110.0,
+            keyboard_black_key_width: 15.0,
+            keyboard_black_key_height: 70.0,
+        }
+    }
+}
+
+impl Default for Typography {
+    fn default() -> Self {
+        Self {
+            body: FontId::proportional(13.0),
+            body_small: FontId::proportional(11.0),
+            heading: FontId::proportional(16.0),
+            heading_small: FontId::proportional(13.0),
+            mono: FontId::monospace(11.0),
+        }
+    }
+}
+
+/// Acessório de tokens de design para uso em componentes.
+#[derive(Debug, Clone, Default)]
+pub struct DesignTokens {
+    pub theme: Theme,
+    pub spacing: Spacing,
+    pub border_radius: BorderRadius,
+    pub control_dims: ControlDims,
+    pub typography: Typography,
+}
+
+impl DesignTokens {
+    pub fn new() -> Self {
+        Self::default()
+    }
+
+    /// Cor de borda padrão.
+    pub fn border_stroke(&self) -> Stroke {
+        Stroke::new(1.0, self.theme.border)
+    }
+
+    /// Cor de borda para elemento focado.
+    pub fn focused_stroke(&self) -> Stroke {
+        Stroke::new(1.5, self.theme.border_focused)
+    }
+
+    /// Cor da tecla dada a categoria.
+    pub fn key_color(&self, category: KeyColorCategory) -> Color32 {
+        match category {
+            KeyColorCategory::OutOfRange => self.theme.key_out_of_range,
+            KeyColorCategory::Playable => self.theme.key_white,
+            KeyColorCategory::Keyswitch => self.theme.key_keyswitch,
+            KeyColorCategory::Special => self.theme.key_special,
+            KeyColorCategory::Selected => self.theme.key_selected,
+            KeyColorCategory::Activity => self.theme.key_activity,
+            KeyColorCategory::Pressed => self.theme.key_pressed,
+        }
+    }
+}
+
+/// Categoria de cor de tecla MIDI.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub enum KeyColorCategory {
+    OutOfRange,
+    Playable,
+    Keyswitch,
+    Special,
+    Selected,
+    Activity,
+    Pressed,
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn theme_default_has_all_tokens() {
+        let theme = Theme::default();
+        // Verify no zero/default colors (all set deliberately)
+        assert_ne!(theme.bg_main, Color32::TRANSPARENT);
+        assert_ne!(theme.text_primary, Color32::TRANSPARENT);
+        assert_ne!(theme.accent, Color32::TRANSPARENT);
+        assert_ne!(theme.error, Color32::TRANSPARENT);
+    }
+
+    #[test]
+    fn design_tokens_key_color_mapping() {
+        let tokens = DesignTokens::new();
+        assert_ne!(
+            tokens.key_color(KeyColorCategory::Keyswitch),
+            tokens.key_color(KeyColorCategory::Playable)
+        );
+        assert_ne!(
+            tokens.key_color(KeyColorCategory::Activity),
+            tokens.key_color(KeyColorCategory::OutOfRange)
+        );
+    }
+
+    #[test]
+    fn spacing_scale_is_monotonic() {
+        let s = Spacing::default();
+        assert!(s.xs < s.sm);
+        assert!(s.sm < s.md);
+        assert!(s.md < s.lg);
+        assert!(s.lg < s.xl);
+        assert!(s.xl < s.xxl);
+    }
+
+    #[test]
+    fn border_radius_defaults() {
+        let r = BorderRadius::default();
+        assert!(r.sm < r.md);
+        assert!(r.md < r.lg);
+        assert!(r.lg < r.xl);
+    }
 }
