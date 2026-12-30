@@ -4,9 +4,11 @@
 //! and real MIDI input (midir). All audio thread communication uses
 //! lock-free channels to avoid blocking the real-time thread.
 //!
-//! Phase 2.4.7: Professional UI with PLAY and BIBLIOTECA tabs,
-//! colored MIDI keyboard, hierarchical instrument browser, and
-//! async instrument loading integrated with nexus-instrument-engine.
+//! Phase 2.4.10: Professional UI with Kontakt-like layout:
+//! - Header bar (top, 40px): NEXUS logo, menus, CPU/RAM/Vozes
+//! - Left sidebar (280px, collapsible): Instrumento, Busca, Biblioteca grid
+//! - Main center area: Instrumento, Área de performance, Painel de som
+//! - Bottom keyboard bar (96px): Teclado MIDI com keyswitches coloridos
 
 use cpal::traits::{DeviceTrait, HostTrait, StreamTrait};
 use crossbeam_channel::Sender;
@@ -22,13 +24,20 @@ pub mod ui;
 
 use crate::ui::navigation::{AppTab, Navigation};
 use crate::ui::play::{
-    articulation_view::ArticulationView, instrument_view::InstrumentView,
-    key_switch_visualizer::KeySwitchVisualizer, midi_keyboard::MidiKeyboard,
-    midi_visualizer::MidiVisualizer, parameter_panel::ParameterPanel,
+    articulation_view::ArticulationView,
+    instrument_view::InstrumentView,
+    key_switch_visualizer::KeySwitchVisualizer,
+    library_grid::LibraryGrid,
+    midi_keyboard::MidiKeyboard,
+    midi_visualizer::MidiVisualizer,
+    parameter_panel::ParameterPanel,
+    sound_panel::SoundPanel,
 };
 use crate::ui::services::{
-    instrument_loader::InstrumentLoaderService, library_manager::LibraryManager,
-    notifications::NotificationManager, persistence::PersistenceManager,
+    instrument_loader::InstrumentLoaderService,
+    library_manager::LibraryManager,
+    notifications::NotificationManager,
+    persistence::PersistenceManager,
 };
 use crate::ui::theme::Theme;
 
@@ -46,7 +55,7 @@ pub struct DesktopApp {
     loaded_instrument: Option<String>,
     notifications: NotificationManager,
 
-    // Phase 2.4.7: UI state
+    // UI state
     theme: Theme,
     navigation: Navigation,
     loader: InstrumentLoaderService,
@@ -54,15 +63,24 @@ pub struct DesktopApp {
     library_browser: crate::ui::library::library_browser::LibraryBrowser,
     persistence: PersistenceManager,
 
-    // PLAY tab components
+    // Sidebar (collapsible)
+    sidebar_open: bool,
+
+    // Main tab components
     instrument_view: InstrumentView,
-    parameter_panel: ParameterPanel,
     articulation_view: ArticulationView,
-    midi_keyboard: MidiKeyboard,
+    parameter_panel: ParameterPanel,
     midi_visualizer: MidiVisualizer,
     key_switch_visualizer: KeySwitchVisualizer,
+    midi_keyboard: MidiKeyboard,
 
-    // Library tab state
+    // Sound panel
+    sound_panel: SoundPanel,
+
+    // Library grid in sidebar
+    library_grid: LibraryGrid,
+
+    // Library tab state (preserved for compatibility)
     search_filter: crate::ui::library::search_filter::SearchFilter,
     favorites_recents: crate::ui::library::favorites::FavoritesRecents,
     manage_dialog: crate::ui::library::manage_dialog::ManageDialog,
@@ -95,12 +113,16 @@ impl DesktopApp {
             library_browser: crate::ui::library::library_browser::LibraryBrowser::new(),
             persistence,
 
+            sidebar_open: true,
+
             instrument_view: InstrumentView::new(),
-            parameter_panel: ParameterPanel::new(),
             articulation_view: ArticulationView::new(),
-            midi_keyboard: MidiKeyboard::new(),
+            parameter_panel: ParameterPanel::new(),
             midi_visualizer: MidiVisualizer::new(),
             key_switch_visualizer: KeySwitchVisualizer::new(),
+            midi_keyboard: MidiKeyboard::new(),
+            sound_panel: SoundPanel::new(),
+            library_grid: LibraryGrid::new(),
 
             search_filter: crate::ui::library::search_filter::SearchFilter::new(),
             favorites_recents: crate::ui::library::favorites::FavoritesRecents::new(),
@@ -293,6 +315,16 @@ impl DesktopApp {
         self.selected_midi_port.as_deref()
     }
 
+    /// Toggle sidebar visibility.
+    pub fn toggle_sidebar(&mut self) {
+        self.sidebar_open = !self.sidebar_open;
+    }
+
+    /// Is sidebar open?
+    pub fn is_sidebar_open(&self) -> bool {
+        self.sidebar_open
+    }
+
     /// Poll the instrument loader for async load completion.
     fn poll_loader(&mut self) {
         self.loader.poll();
@@ -352,145 +384,6 @@ impl DesktopApp {
     pub fn load_instrument_async(&mut self, path: std::path::PathBuf) {
         self.loader.load_instrument_async(path);
     }
-
-    /// Render the PLAY tab.
-    fn show_play_tab(&mut self, ui: &mut egui::Ui) {
-        let first_id = self.loader.engine().list_instruments().first().copied();
-
-        ui.horizontal(|ui| {
-            // Left column: instrument view + keyboard
-            ui.vertical(|ui| {
-                self.instrument_view.show(ui, &self.theme);
-                ui.separator();
-
-                if let Some(id) = first_id {
-                    self.articulation_view
-                        .show(ui, &self.theme, &self.loader.engine(), id);
-                } else {
-                    // Drag-and-drop zone when no instrument loaded
-                    self.show_drop_zone(ui);
-                }
-                ui.separator();
-
-                if let Some(id) = first_id {
-                    self.midi_keyboard
-                        .show(ui, &self.theme, &self.loader.engine(), id);
-                } else {
-                    ui.add_space(200.0);
-                }
-            });
-
-            ui.separator();
-
-            // Right column: parameters + MIDI visualizer
-            ui.vertical(|ui| {
-                if let Some(id) = first_id {
-                    self.parameter_panel
-                        .show(ui, &self.theme, &self.loader.engine(), id);
-                } else {
-                    ui.label(
-                        egui::RichText::new("No instrument loaded")
-                            .color(self.theme.text_secondary),
-                    );
-                }
-                ui.separator();
-
-                self.midi_visualizer.show(ui, &self.theme);
-                ui.separator();
-                self.key_switch_visualizer.show(ui, &self.theme);
-            });
-        });
-
-        // Loader status
-        match self.loader.state() {
-            crate::ui::services::instrument_loader::LoaderServiceState::Loading(_) => {
-                ui.label(
-                    egui::RichText::new("Carregando instrumento...")
-                        .color(self.theme.text_secondary),
-                );
-                if let Some(p) = self.loader.progress() {
-                    ui.add(egui::ProgressBar::new(p));
-                }
-            }
-            crate::ui::services::instrument_loader::LoaderServiceState::Failed(_, msg) => {
-                ui.colored_label(self.theme.error, format!("Erro ao carregar: {}", msg));
-                if ui.button("Limpar erro").clicked() {
-                    self.loader.clear_error();
-                }
-            }
-            _ => {}
-        }
-    }
-
-    /// Render the BIBLIOTECA tab.
-    fn show_biblioteca_tab(&mut self, ui: &mut egui::Ui) {
-        ui.horizontal(|ui| {
-            // Left: browser
-            ui.vertical(|ui| {
-                self.search_filter.show(ui, &self.theme);
-                ui.separator();
-                self.library_browser.show(ui, &self.theme);
-            });
-
-            ui.separator();
-
-            // Right: instrument list + favorites/recents
-            ui.vertical(|ui| {
-                self.instrument_list_panel(ui);
-                ui.separator();
-                self.favorites_recents.show(ui, &self.theme);
-            });
-        });
-    }
-
-    /// Instrument list panel within the BIBLIOTECA tab.
-    fn instrument_list_panel(&mut self, ui: &mut egui::Ui) {
-        let instruments: Vec<crate::ui::library::models::BrowserInstrument> = self
-            .library_manager
-            .collection
-            .instruments
-            .iter()
-            .cloned()
-            .collect();
-        let mut list = crate::ui::library::instrument_list::InstrumentList::new();
-        list.set_instruments(instruments);
-        if let Some(id) = list.show(ui, &self.theme) {
-            if let Some(inst) = self
-                .library_manager
-                .collection
-                .instruments
-                .iter()
-                .find(|i| i.id == id)
-            {
-                let path = inst.file_path.clone();
-                self.load_instrument_async(path);
-                self.favorites_recents.add_recent(id);
-            }
-        }
-    }
-
-    /// Drag-and-drop zone shown when no instrument is loaded.
-    fn show_drop_zone(&self, ui: &mut egui::Ui) {
-        egui::Frame::none()
-            .fill(self.theme.bg_panel)
-            .stroke(self.theme.border_stroke())
-            .inner_margin(32.0)
-            .show(ui, |ui| {
-                ui.vertical_centered(|ui| {
-                    ui.add_space(20.0);
-                    ui.label(
-                        egui::RichText::new("Arraste um arquivo de instrumento aqui")
-                            .color(self.theme.text_secondary),
-                    );
-                    ui.label(
-                        egui::RichText::new("WAV, AIFF, FLAC, SFZ, DS Preset, NKI, EWI, OPUS")
-                            .small()
-                            .color(self.theme.text_disabled),
-                    );
-                    ui.add_space(20.0);
-                });
-            });
-    }
 }
 
 impl Default for DesktopApp {
@@ -549,46 +442,85 @@ impl eframe::App for DesktopApp {
             }
         }
 
-        // Top menu bar with tabs
-        egui::TopBottomPanel::top("top_panel").show(ctx, |ui| {
+        // Top header bar (40px)
+        egui::TopBottomPanel::top("header_bar").show(ctx, |ui| {
             ui.horizontal(|ui| {
-                ui.heading(egui::RichText::new("NEXUS Sampler").strong());
+                ui.set_min_height(40.0);
+                ui.set_max_height(40.0);
+
+                // NEXUS logo
+                ui.heading(egui::RichText::new("NEXUS").strong().size(20.0));
+                ui.add_space(8.0);
+                ui.separator();
+                ui.add_space(8.0);
+
+                // Menu items
+                if ui.button("Arquivo").clicked() {
+                    // File menu
+                }
+                if ui.button("Biblioteca").clicked() {
+                    self.sidebar_open = !self.sidebar_open;
+                }
+                if ui.button("Exibir").clicked() {
+                    // View menu
+                }
+
                 ui.separator();
 
-                let tab_changed = self.navigation.show_tab_bar(ui, &self.theme);
-                let _ = tab_changed;
-
+                // CPU / RAM / Voices indicators (right side)
                 ui.with_layout(egui::Layout::right_to_left(egui::Align::Center), |ui| {
-                    // Theme toggle
-                    let theme_label = match self.theme.variant {
-                        crate::ui::theme::ThemeVariant::Dark => "☀️ Claro",
-                        crate::ui::theme::ThemeVariant::Light => "🌙 Escuro",
-                    };
-                    if ui.button(theme_label).clicked() {
-                        self.theme = match self.theme.variant {
-                            crate::ui::theme::ThemeVariant::Dark => Theme::light(),
-                            crate::ui::theme::ThemeVariant::Light => Theme::dark(),
-                        };
-                    }
+                    ui.label(
+                        egui::RichText::new(format!("Voices: 0"))
+                            .color(self.theme.text_secondary)
+                            .small(),
+                    );
                     ui.separator();
-
-                    if self.manage_dialog.open {
-                        if ui.button("Fechar Gerenciador").clicked() {
-                            self.manage_dialog.open = false;
-                        }
-                    } else {
-                        if ui.button("Gerenciar Bibliotecas").clicked() {
-                            self.manage_dialog.open = true;
-                        }
-                    }
+                    ui.label(
+                        egui::RichText::new(format!("RAM: 0 MB"))
+                            .color(self.theme.text_secondary)
+                            .small(),
+                    );
+                    ui.separator();
+                    ui.label(
+                        egui::RichText::new(format!("CPU: 0%"))
+                            .color(self.theme.text_secondary)
+                            .small(),
+                    );
                 });
             });
         });
 
-        // Main content area split into two tabs
-        egui::CentralPanel::default().show(ctx, |ui| match self.navigation.active_tab {
-            AppTab::Play => self.show_play_tab(ui),
-            AppTab::Biblioteca => self.show_biblioteca_tab(ui),
+        // Main content area: Sidebar | Main Content
+        egui::CentralPanel::default().show(ctx, |ui| {
+            ui.horizontal(|ui| {
+                // Left sidebar (collapsible, 280px)
+                if self.sidebar_open {
+                    ui.set_min_width(280.0);
+                    ui.set_max_width(280.0);
+                    self.show_sidebar(ui);
+                    ui.separator();
+                }
+
+                // Main content area (flexible)
+                ui.vertical(|ui| {
+                    // Header strip with instrument name + config button
+                    ui.set_min_height(60.0);
+                    self.show_header_strip(ui);
+                    ui.separator();
+
+                    // Main content: performance area + sound panel
+                    ui.set_min_height(0.0);
+                    ui.set_max_height(f32::INFINITY);
+                    self.show_main_content(ui);
+                });
+            });
+        });
+
+        // Bottom keyboard bar (96px)
+        egui::TopBottomPanel::bottom("keyboard_bar").show(ctx, |ui| {
+            ui.set_min_height(96.0);
+            ui.set_max_height(96.0);
+            self.show_keyboard_bar(ui);
         });
 
         // Manage dialog
@@ -614,6 +546,246 @@ impl eframe::App for DesktopApp {
     }
 }
 
+impl DesktopApp {
+    /// Sidebar: Instrumento, Busca, Biblioteca grid (3 columns).
+    fn show_sidebar(&mut self, ui: &mut egui::Ui) {
+        ui.set_min_width(280.0);
+        ui.set_max_width(280.0);
+
+        ui.vertical(|ui| {
+            // Instrumento carregado section
+            ui.heading(
+                egui::RichText::new("Instrumento")
+                    .strong()
+                    .color(self.theme.text_primary),
+            );
+            ui.separator();
+
+            if let Some(ref def) = self.instrument_view.definition {
+                ui.label(
+                    egui::RichText::new(&def.name)
+                        .strong()
+                        .color(self.theme.text_primary),
+                );
+                if let Some(vendor) = &def.vendor {
+                    ui.label(
+                        egui::RichText::new(format!("Biblioteca: {}", vendor))
+                            .color(self.theme.text_secondary)
+                            .small(),
+                    );
+                }
+                if let Some(category) = &def.category {
+                    ui.label(
+                        egui::RichText::new(format!("Categoria: {}", category))
+                            .color(self.theme.text_secondary)
+                            .small(),
+                    );
+                }
+                ui.add_space(4.0);
+                ui.colored_label(self.theme.success, "● Carregado");
+            } else {
+                ui.label(
+                    egui::RichText::new("Nenhum instrumento")
+                        .color(self.theme.text_secondary),
+                );
+            }
+
+            ui.add_space(12.0);
+            ui.separator();
+            ui.add_space(8.0);
+
+            // Busca
+            ui.label(
+                egui::RichText::new("Busca")
+                    .strong()
+                    .color(self.theme.text_primary),
+            );
+            ui.text_edit_singleline(&mut self.search_filter.query);
+            ui.add_space(8.0);
+
+            // Biblioteca grid
+            ui.label(
+                egui::RichText::new("Biblioteca")
+                    .strong()
+                    .color(self.theme.text_primary),
+            );
+
+            // Build instrument list for grid
+            let instruments: Vec<crate::ui::library::models::BrowserInstrument> = self
+                .library_manager
+                .collection
+                .instruments
+                .iter()
+                .cloned()
+                .collect();
+            self.library_grid.set_instruments(instruments);
+            if let Some(id) = self.library_grid.show(ui, &self.theme) {
+                if let Some(inst) = self
+                    .library_manager
+                    .collection
+                    .instruments
+                    .iter()
+                    .find(|i| i.id == id)
+                {
+                    let path = inst.file_path.clone();
+                    self.load_instrument_async(path);
+                    self.favorites_recents.add_recent(id);
+                }
+            }
+
+            ui.add_space(8.0);
+
+            // Favoritos / Recentes (collapsed summary)
+            if !self.favorites_recents.favorites.is_empty() {
+                ui.label(
+                    egui::RichText::new("Favoritos")
+                        .strong()
+                        .color(self.theme.text_primary),
+                );
+                for fav in &self.favorites_recents.favorites {
+                    ui.label(fav);
+                }
+                ui.add_space(4.0);
+            }
+        });
+    }
+
+    /// Header strip: instrument name + config button.
+    fn show_header_strip(&mut self, ui: &mut egui::Ui) {
+        ui.horizontal(|ui| {
+            if let Some(ref def) = self.instrument_view.definition {
+                ui.label(
+                    egui::RichText::new(&def.name)
+                        .strong()
+                        .size(16.0)
+                        .color(self.theme.text_primary),
+                );
+                ui.add_space(8.0);
+                ui.separator();
+                ui.add_space(8.0);
+                ui.label(
+                    egui::RichText::new(format!(
+                        "{} - {}",
+                        def.vendor.clone().unwrap_or_default(),
+                        def.category.clone().unwrap_or_default()
+                    ))
+                    .color(self.theme.text_secondary)
+                    .small(),
+                );
+            } else {
+                ui.label(
+                    egui::RichText::new("Nenhum instrumento carregado")
+                        .color(self.theme.text_secondary),
+                );
+            }
+
+            ui.with_layout(egui::Layout::right_to_left(egui::Align::Center), |ui| {
+                if ui.button("⚙️").clicked() {
+                    // Config
+                }
+                ui.add_space(4.0);
+                if ui.button("☰").clicked() {
+                    self.sidebar_open = !self.sidebar_open;
+                }
+            });
+        });
+    }
+
+    /// Main content: performance area + sound panel.
+    fn show_main_content(&mut self, ui: &mut egui::Ui) {
+        ui.vertical(|ui| {
+            // Performance area (instrument info + articulations)
+            ui.set_min_height(0.0);
+            ui.set_max_height(f32::INFINITY);
+            self.show_performance_area(ui);
+            ui.separator();
+            ui.add_space(8.0);
+
+            // Sound panel
+            self.sound_panel.show(ui, &self.theme);
+        });
+    }
+
+    /// Performance area: instrument info + articulations.
+    fn show_performance_area(&mut self, ui: &mut egui::Ui) {
+        ui.set_min_height(200.0);
+        ui.set_max_height(f32::INFINITY);
+
+        egui::Frame::none()
+            .fill(self.theme.bg_panel)
+            .stroke(egui::Stroke::new(1.0, self.theme.border))
+            .inner_margin(12.0)
+            .show(ui, |ui| {
+                ui.vertical(|ui| {
+                    // Instrument name
+                    if let Some(ref def) = self.instrument_view.definition {
+                        ui.label(
+                            egui::RichText::new(&def.name)
+                                .strong()
+                                .size(20.0)
+                                .color(self.theme.text_primary),
+                        );
+                        ui.add_space(4.0);
+
+                        // Articulation view
+                        if let Some(id) = self.loader.engine().list_instruments().first().copied()
+                        {
+                            self.articulation_view
+                                .show(ui, &self.theme, &self.loader.engine(), id);
+                        } else {
+                            ui.label(
+                                egui::RichText::new("Nenhum instrumento carregado")
+                                    .color(self.theme.text_secondary),
+                            );
+                        }
+                    } else {
+                        ui.label(
+                            egui::RichText::new("Arraste um instrumento ou escolha na biblioteca")
+                                .color(self.theme.text_secondary),
+                        );
+                        ui.add_space(8.0);
+                        ui.label(
+                            egui::RichText::new(
+                                "Formatos suportados: WAV, AIFF, FLAC, SFZ, DS Preset, NKI, EWI, OPUS",
+                            )
+                            .color(self.theme.text_disabled)
+                            .small(),
+                        );
+                    }
+                });
+            });
+    }
+
+    /// Keyboard bar at bottom.
+    fn show_keyboard_bar(&mut self, ui: &mut egui::Ui) {
+        ui.set_min_height(96.0);
+        ui.set_max_height(96.0);
+
+        // MIDI keyboard spans full width
+        let first_id = self.loader.engine().list_instruments().first().copied();
+        if let Some(id) = first_id {
+            let clicked_notes = self
+                .midi_keyboard
+                .show(ui, &self.theme, &self.loader.engine(), id);
+            for (note, pressed) in clicked_notes {
+                if pressed {
+                    self.midi_note_on(note, 100, 0);
+                } else {
+                    self.midi_note_off(note, 0);
+                }
+            }
+        } else {
+            ui.vertical_centered(|ui| {
+                ui.add_space(20.0);
+                ui.label(
+                    egui::RichText::new("Carregue um instrumento para tocar")
+                        .color(self.theme.text_secondary),
+                );
+            });
+        }
+    }
+}
+
 #[cfg(test)]
 mod tests {
     use super::*;
@@ -623,6 +795,7 @@ mod tests {
         let app = DesktopApp::new();
         assert!(!app.is_audio_running);
         assert!(app.command_tx.is_none());
+        assert!(app.is_sidebar_open());
         assert!(matches!(app.navigation.active_tab, AppTab::Play));
     }
 }
