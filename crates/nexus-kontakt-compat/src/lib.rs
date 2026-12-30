@@ -65,10 +65,9 @@ impl KontaktCompat {
     /// Attempt to read Kontakt instrument metadata.
     /// Returns partial information if full parsing is not possible.
     pub fn read_instrument(&mut self, path: &str) -> CoreResult<InstrumentDefinition> {
-        let format = Self::detect_format(path)
-            .ok_or_else(|| {
-                nexus_core::CoreError::UnsupportedFormat(format!("Not a Kontakt file: {}", path))
-            })?;
+        let format = Self::detect_format(path).ok_or_else(|| {
+            nexus_core::CoreError::UnsupportedFormat(format!("Not a Kontakt file: {}", path))
+        })?;
 
         let name = Path::new(path)
             .file_name()
@@ -136,8 +135,9 @@ impl KontaktCompat {
 
     /// Read basic NKI metadata (limited - full parsing requires reverse engineering).
     fn read_nki_metadata(&self, path: &str) -> CoreResult<InstrumentMetadata> {
-        let file = std::fs::File::open(path)
-            .map_err(|e| nexus_core::CoreError::IoError(format!("Failed to open {}: {}", path, e)))?;
+        let file = std::fs::File::open(path).map_err(|e| {
+            nexus_core::CoreError::IoError(format!("Failed to open {}: {}", path, e))
+        })?;
 
         let mut reader = std::io::BufReader::new(file);
         let mut header = [0u8; 4];
@@ -152,10 +152,10 @@ impl KontaktCompat {
         }
 
         Ok(InstrumentMetadata {
-            sample_rate: 44100, // Default, unknown from header
-            channels: 2,        // Default, unknown from header
-            bit_depth: Some(24),      // Default, NKC uses 24-bit
-            total_frames: 0,    // Unknown without full parsing
+            sample_rate: 44100,  // Default, unknown from header
+            channels: 2,         // Default, unknown from header
+            bit_depth: Some(24), // Default, NKC uses 24-bit
+            total_frames: 0,     // Unknown without full parsing
         })
     }
 }
