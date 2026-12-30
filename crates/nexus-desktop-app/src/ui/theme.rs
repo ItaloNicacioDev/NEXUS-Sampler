@@ -190,22 +190,22 @@ impl Theme {
     pub fn dark() -> Self {
         Self {
             variant: ThemeVariant::Dark,
-            bg_main: Color32::from_rgb(18, 18, 20),
-            bg_panel: Color32::from_rgb(26, 26, 30),
-            bg_active: Color32::from_rgb(40, 40, 46),
-            bg_hover: Color32::from_rgb(34, 34, 40),
-            bg_surface: Color32::from_rgb(32, 32, 38),
-            bg_surface_elevated: Color32::from_rgb(40, 40, 48),
-            border: Color32::from_rgb(55, 55, 62),
-            border_focused: Color32::from_rgb(120, 160, 210),
-            text_primary: Color32::from_rgb(230, 230, 235),
-            text_secondary: Color32::from_rgb(150, 150, 160),
-            text_disabled: Color32::from_rgb(90, 90, 98),
-            accent: Color32::from_rgb(120, 160, 210),
-            accent_hover: Color32::from_rgb(150, 185, 230),
-            success: Color32::from_rgb(100, 200, 120),
-            warning: Color32::from_rgb(220, 180, 80),
-            error: Color32::from_rgb(220, 90, 90),
+            bg_main: Color32::from_rgb(0x14, 0x14, 0x16),   // #141416
+            bg_panel: Color32::from_rgb(0x1E, 0x1E, 0x22),  // #1E1E22
+            bg_active: Color32::from_rgb(0x2A, 0x2A, 0x31),
+            bg_hover: Color32::from_rgb(0x26, 0x26, 0x2C),
+            bg_surface: Color32::from_rgb(0x25, 0x25, 0x2A),
+            bg_surface_elevated: Color32::from_rgb(0x30, 0x30, 0x38),
+            border: Color32::from_rgb(0x2C, 0x2C, 0x32),    // #2C2C32
+            border_focused: Color32::from_rgb(0x4F, 0xA3, 0xFF),
+            text_primary: Color32::from_rgb(0xE8, 0xE8, 0xEA), // #E8E8EA
+            text_secondary: Color32::from_rgb(0xA0, 0xA0, 0xA8), // #A0A0A8
+            text_disabled: Color32::from_rgb(0x6A, 0x6A, 0x72),
+            accent: Color32::from_rgb(0x4F, 0xA3, 0xFF),    // #4FA3FF
+            accent_hover: Color32::from_rgb(0x74, 0xB5, 0xFF),
+            success: Color32::from_rgb(0x5F, 0xC9, 0x7C),
+            warning: Color32::from_rgb(0xE0, 0xB4, 0x5C),
+            error: Color32::from_rgb(0xE5, 0x6C, 0x6C),
             key_white: Color32::from_rgb(245, 245, 248),
             key_black: Color32::from_rgb(20, 20, 22),
             key_keyswitch: Color32::from_rgb(220, 80, 80),
@@ -251,13 +251,57 @@ impl Theme {
     /// Applies this theme to the egui context (visual styles).
     pub fn apply_to_ctx(&self, ctx: &egui::Context) {
         let mut style = (*ctx.style()).clone();
-        style.visuals.panel_fill = self.bg_panel;
-        style.visuals.window_fill = self.bg_main;
+
+        // Surfaces
+        style.visuals.panel_fill = self.bg_main;
+        style.visuals.window_fill = self.bg_surface;
+        style.visuals.extreme_bg_color = self.bg_main;
+        style.visuals.faint_bg_color = self.bg_hover;
         style.visuals.selection.bg_fill = self.accent;
+        style.visuals.selection.stroke = Stroke::new(1.0, self.accent);
         style.visuals.hyperlink_color = self.accent;
-        style.spacing.button_padding = egui::Vec2::splat(8.0);
-        style.spacing.item_spacing = egui::Vec2::new(8.0, 4.0);
-        style.spacing.window_margin = egui::Vec2::splat(8.0).into();
+
+        // Cantos de 8 px em janelas e menus
+        style.visuals.window_rounding = 8.0.into();
+        style.visuals.menu_rounding = 8.0.into();
+
+        // Widgets: cantos 8 px, bordas discretas
+        for widget in [
+            &mut style.visuals.widgets.noninteractive,
+            &mut style.visuals.widgets.inactive,
+            &mut style.visuals.widgets.hovered,
+            &mut style.visuals.widgets.active,
+            &mut style.visuals.widgets.open,
+        ] {
+            widget.rounding = 8.0.into();
+            widget.bg_stroke = Stroke::new(1.0, self.border);
+            widget.fg_stroke = Stroke::new(1.0, self.text_primary);
+        }
+        style.visuals.widgets.noninteractive.bg_fill = self.bg_panel;
+        style.visuals.widgets.noninteractive.fg_stroke = Stroke::new(1.0, self.text_secondary);
+        style.visuals.widgets.inactive.bg_fill = self.bg_surface;
+        style.visuals.widgets.hovered.bg_fill = self.bg_hover;
+        style.visuals.widgets.hovered.bg_stroke = Stroke::new(1.0, self.border_focused);
+        style.visuals.widgets.active.bg_fill = self.bg_active;
+        style.visuals.widgets.active.bg_stroke = Stroke::new(1.0, self.accent);
+
+        // Tipografia: mínimo 13 px
+        style.text_styles = egui::BTreeMap::from([
+            (egui::TextStyle::Heading, FontId::proportional(20.0)),
+            (egui::TextStyle::Body, FontId::proportional(14.0)),
+            (egui::TextStyle::Button, FontId::proportional(14.0)),
+            (egui::TextStyle::Small, FontId::proportional(13.0)),
+            (egui::TextStyle::Monospace, FontId::monospace(13.0)),
+        ]);
+
+        // Espaçamento em múltiplos de 8
+        style.spacing.item_spacing = egui::Vec2::splat(8.0);
+        style.spacing.button_padding = egui::Vec2::new(12.0, 8.0);
+        style.spacing.menu_margin = egui::Margin::same(8.0);
+        style.spacing.window_margin = egui::Margin::same(8.0);
+        style.spacing.interact_size = egui::Vec2::new(64.0, 28.0);
+        style.spacing.menu_width = 240.0;
+
         ctx.set_style(style);
     }
 
