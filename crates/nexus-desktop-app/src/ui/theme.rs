@@ -358,11 +358,11 @@ impl Default for ControlDims {
 impl Default for Typography {
     fn default() -> Self {
         Self {
-            body: FontId::proportional(13.0),
-            body_small: FontId::proportional(11.0),
-            heading: FontId::proportional(16.0),
-            heading_small: FontId::proportional(13.0),
-            mono: FontId::monospace(11.0),
+            body: FontId::proportional(14.0),
+            body_small: FontId::proportional(13.0),
+            heading: FontId::proportional(20.0),
+            heading_small: FontId::proportional(14.0),
+            mono: FontId::monospace(13.0),
         }
     }
 }
