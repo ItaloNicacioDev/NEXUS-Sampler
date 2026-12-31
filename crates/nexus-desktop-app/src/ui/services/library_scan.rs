@@ -150,7 +150,7 @@ mod tests {
 
     #[test]
     fn scan_service_starts_idle() {
-        let service = LibraryScanService::new();
+        let mut service = LibraryScanService::new();
         assert!(!service.is_active());
         assert!(service.poll().is_empty());
     }
