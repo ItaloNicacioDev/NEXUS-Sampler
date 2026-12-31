@@ -450,33 +450,33 @@ fn parse_region(
         .and_then(|v| v.parse().ok())
         .unwrap_or(60);
 
-    let volume = params
+    let _volume = params
         .get("volume")
         .and_then(|v| v.parse::<f32>().ok())
         .unwrap_or(0.0);
-    let pan = params
+    let _pan = params
         .get("pan")
         .and_then(|v| v.parse::<f32>().ok())
         .unwrap_or(0.0);
-    let tune = params
+    let _tune = params
         .get("tune")
         .and_then(|v| v.parse::<f32>().ok())
         .unwrap_or(0.0);
-    let transpose = params
+    let _transpose = params
         .get("transpose")
         .and_then(|v| v.parse::<i32>().ok())
         .unwrap_or(0);
 
-    let offset = params
+    let _offset = params
         .get("offset")
         .and_then(|v| v.parse::<u64>().ok())
         .unwrap_or(0);
-    let end = params.get("end").and_then(|v| v.parse::<u64>().ok());
+    let _end = params.get("end").and_then(|v| v.parse::<u64>().ok());
 
-    let loop_start = params.get("loop_start").and_then(|v| v.parse::<u64>().ok());
-    let loop_end = params.get("loop_end").and_then(|v| v.parse::<u64>().ok());
+    let _loop_start = params.get("loop_start").and_then(|v| v.parse::<u64>().ok());
+    let _loop_end = params.get("loop_end").and_then(|v| v.parse::<u64>().ok());
 
-    let loop_mode = params
+    let _loop_mode = params
         .get("loop_mode")
         .map(|s| s.as_str())
         .unwrap_or("no_loop");
@@ -515,7 +515,7 @@ fn parse_region(
 /// Parse a keyswitch definition from region params.
 fn parse_keyswitch(params: &HashMap<String, String>) -> Option<KeyswitchDefinition> {
     let sw_lokey = params.get("sw_lokey")?.parse::<u32>().ok()?;
-    let sw_hikey = params.get("sw_hikey").and_then(|v| v.parse::<u32>().ok());
+    let _sw_hikey = params.get("sw_hikey").and_then(|v| v.parse::<u32>().ok());
     let sw_label = params.get("sw_label")?.clone();
 
     Some(KeyswitchDefinition {
@@ -610,8 +610,8 @@ fn parse_dspreset(content: &str, instrument: &mut InstrumentDefinition) -> CoreR
     // Simple line-by-line XML parser for Decent Sampler format
     // This is a basic implementation that handles the common structure
     let mut current_zone: Option<ZoneDefinition> = None;
-    let mut in_zone = false;
-    let mut in_parameters = false;
+    let mut _in_zone = false;
+    let _in_parameters = false;
 
     for line in content.lines() {
         let line = line.trim();
@@ -652,7 +652,7 @@ fn parse_dspreset(content: &str, instrument: &mut InstrumentDefinition) -> CoreR
                 round_robin_group: None,
                 keyswitch_note: None,
             });
-            in_zone = true;
+            _in_zone = true;
             continue;
         }
 
@@ -662,7 +662,7 @@ fn parse_dspreset(content: &str, instrument: &mut InstrumentDefinition) -> CoreR
                     instrument.zones.push(zone);
                 }
             }
-            in_zone = false;
+            _in_zone = false;
             continue;
         }
 
