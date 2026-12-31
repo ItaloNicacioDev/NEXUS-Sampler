@@ -1669,8 +1669,6 @@ impl DesktopApp {
                     self.selected_instrument_id = Some(inst_id);
                     self.load_instrument_by_id(&inst_id);
                 }
-            }
-        }
 
         ui.add_space(16.0);
         ui.with_layout(egui::Layout::bottom_up(egui::Align::Center), |ui| {
