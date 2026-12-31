@@ -30,5 +30,6 @@ rfd = { workspace = true }
 midir = { workspace = true }
 image = { workspace = true }
 reqwest = { workspace = true }
+thiserror = { workspace = true }
 serde = { workspace = true, features = ["derive"] }
 serde_json = { workspace = true }
