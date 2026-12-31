@@ -1616,6 +1616,7 @@ impl SampleEngine {
 #[cfg(test)]
 mod tests {
     use super::*;
+    use nexus_core::MidiMessage;
     use std::io::Write;
 
     fn create_test_wav(path: &str) {

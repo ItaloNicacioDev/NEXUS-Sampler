@@ -231,7 +231,7 @@ mod tests {
         let _ = fs::remove_dir_all(&temp_dir);
         make_temp_tree(
             &temp_dir,
-            &[("cover.jpg", ""), ("banner.png", ""), ("splash.webp", "")],
+            &[("cover.jpg", ""), ("banner.png", ""), ("splash.jpeg", "")],
         );
         let candidates = find_all_covers(&temp_dir);
         assert!(candidates.len() >= 3);

@@ -520,7 +520,7 @@ impl DesktopApp {
         let dir_str = dir.to_string_lossy().to_string();
         dir_str
             .bytes()
-            .fold(0u64, |acc, b| acc.wrapping_add(b as u64) * 31)
+            .fold(0u64, |acc, b| acc.wrapping_add(b as u64).wrapping_mul(31))
     }
 
     /// Formato atualmente selecionado nos cards de filtro.
