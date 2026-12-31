@@ -1004,11 +1004,11 @@ impl DesktopApp {
             .join("format_covers");
 
         let format_images = [
-            ("WAV / AIFF / FLAC / OPUS", "audio-formats.webp"),
-            ("SFZ", "sfz.webp"),
-            ("Kontakt (NKI/NKM/NCW/NICNT)", "kontakt.webp"),
-            ("EastWest (EWI)", "eastwest.webp"),
-            ("Decent Sampler (DSPRESET/DSLIBRARY)", "decent-sampler.webp"),
+            ("WAV / AIFF / FLAC / OPUS", "audio-formats.png"),
+            ("SFZ", "sfz.png"),
+            ("Kontakt (NKI/NKM/NCW/NICNT)", "kontakt.png"),
+            ("EastWest (EWI)", "eastwest.png"),
+            ("Decent Sampler (DSPRESET/DSLIBRARY)", "decent-sampler.png"),
         ];
 
         for (label, filename) in &format_images {
