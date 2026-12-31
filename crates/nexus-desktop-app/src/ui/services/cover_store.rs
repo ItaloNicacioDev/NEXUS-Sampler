@@ -59,7 +59,7 @@ impl CoverManifest {
 }
 
 /// Manages persistent cover storage: copying covers to a managed directory
-//! and tracking metadata in a manifest.
+/// and tracking metadata in a manifest.
 pub struct CoverStore {
     config_dir: PathBuf,
     manifest_file: PathBuf,
@@ -196,8 +196,8 @@ impl CoverStore {
 
 /// Try to read image dimensions from a file. Returns (width, height) or None.
 fn image_dimensions(path: &Path) -> (Option<u32>, Option<u32>) {
-    match image::ImageReader::open(path).and_then(|r| r.dimensions()) {
-        Ok((w, h)) => (Some(w), Some(h)),
+    match image::ImageReader::open(path).and_then(|r| r.into_dimensions()) {
+        Ok((w, h, _)) => (Some(w), Some(h)),
         Err(_) => (None, None),
     }
 }
