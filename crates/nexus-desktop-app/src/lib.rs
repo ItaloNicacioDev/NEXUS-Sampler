@@ -1835,7 +1835,7 @@ impl DesktopApp {
                 ui.add_space(4.0);
                 ui.text_edit_singleline(&mut self.search_filter.query);
                 ui.add_space(8.0);
-                });
+                }
         let lib_instruments: Vec<crate::ui::library::models::BrowserInstrument> = self
             .library_manager
             .collection
