@@ -32,9 +32,10 @@ impl SearchFilter {
     }
 
     pub fn show(&mut self, ui: &mut Ui, theme: &Theme) {
-        // Search bar
+        // Search bar only — filter controls are handled by the sidebar's
+        // collapsible filter section (filter_states checkboxes).
         ui.horizontal(|ui| {
-            ui.label(egui::RichText::new("🔍 Buscar:").color(theme.text_secondary));
+            ui.label(egui::RichText::new("🔍 Buscar bibliotecas...").color(theme.text_secondary));
             let response = ui.text_edit_singleline(&mut self.query);
             if response.changed() {
                 // Search triggered on text change
@@ -45,76 +46,6 @@ impl SearchFilter {
                 }
             }
         });
-
-        ui.add_space(8.0);
-        ui.separator();
-        ui.add_space(4.0);
-
-        // Filters
-        ui.label(
-            egui::RichText::new("Filtros:")
-                .strong()
-                .color(theme.text_primary),
-        );
-
-        egui::Grid::new("filter_grid")
-            .num_columns(2)
-            .spacing([16.0, 6.0])
-            .show(ui, |ui| {
-                ui.label("Criador:");
-                ui.text_edit_singleline(&mut self.filter_creator);
-                if !self.filter_creator.is_empty() {
-                    if ui.button("×").clicked() {
-                        self.filter_creator.clear();
-                    }
-                }
-                ui.end_row();
-
-                ui.label("Biblioteca:");
-                ui.text_edit_singleline(&mut self.filter_library);
-                if !self.filter_library.is_empty() {
-                    if ui.button("×").clicked() {
-                        self.filter_library.clear();
-                    }
-                }
-                ui.end_row();
-
-                ui.label("Categoria:");
-                ui.text_edit_singleline(&mut self.filter_category);
-                if !self.filter_category.is_empty() {
-                    if ui.button("×").clicked() {
-                        self.filter_category.clear();
-                    }
-                }
-                ui.end_row();
-
-                ui.label("Formato:");
-                ui.text_edit_singleline(&mut self.filter_format);
-                if !self.filter_format.is_empty() {
-                    if ui.button("×").clicked() {
-                        self.filter_format.clear();
-                    }
-                }
-                ui.end_row();
-            });
-
-        // Clear all filters
-        let any_filter = !self.query.is_empty()
-            || !self.filter_creator.is_empty()
-            || !self.filter_library.is_empty()
-            || !self.filter_format.is_empty()
-            || !self.filter_category.is_empty();
-
-        if any_filter {
-            ui.add_space(4.0);
-            if ui.button("Limpar todos os filtros").clicked() {
-                self.query.clear();
-                self.filter_creator.clear();
-                self.filter_library.clear();
-                self.filter_format.clear();
-                self.filter_category.clear();
-            }
-        }
     }
 
     /// Check if an instrument matches the current filters.
