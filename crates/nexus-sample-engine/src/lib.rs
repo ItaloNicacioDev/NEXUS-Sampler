@@ -16,7 +16,7 @@ use arc_swap::ArcSwap;
 use crossbeam_channel::{Receiver, Sender};
 use nexus_core::SampleReader;
 use nexus_core::{
-    CoreError, CoreResult, MidiMessage, NoteNumber, ParameterId, ParameterValue, Sample, Velocity,
+    CoreError, CoreResult, NoteNumber, ParameterId, ParameterValue, Sample, Velocity,
 };
 use nexus_format_readers::UniversalReader;
 use serde::{Deserialize, Serialize};
