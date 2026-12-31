@@ -295,6 +295,49 @@ impl PluginInstance {
         Self {
             state: Arc::new(PluginParams::default()),
             sample_engine: SampleEngine::new(sample_rate, 64, MemoryBudget::default()),
+            loaded_instrument_path: None,
+            current_articulation: std::sync::Mutex::new(None),
+            left_buffer: vec![0.0; buffer_size],
+            right_buffer: vec![0.0; buffer_size],
+            output_buses: Vec::new(),
+            ref_count: AtomicU32::new(1),
+            is_active: AtomicBool::new(true),
+            current_sample_rate: AtomicU32::new(sample_rate),
+            current_block_size: AtomicU32::new(buffer_size as u32),
+        }
+    }
+
+    /// N�O aloca, N�O faz I/O de disco, N�O bloqueia.
+    pub fn process_stereo(&mut self, left: &mut [Sample], right: &mut [Sample]) {
+        let len = left.len().min(right.len()).min(self.left_buffer.len());
+
+        // Preenche buffers pr�-alocados com sil�ncio
+        for s in self.left_buffer.iter_mut().take(len) {
+            *s = 0.0;
+        }
+        for s in self.right_buffer.iter_mut().take(len) {
+            *s = 0.0;
+        }
+
+        // Processa vozes atrav�s do SampleEngine (sa�da mono)
+        self.sample_engine.process(&mut self.left_buffer[..len]);
+
+        // Aplica par�metros (lock-free via AtomicF32)
+        let vol = self.state.volume.load(Ordering::Relaxed);
+        let pan = self.state.pan.load(Ordering::Relaxed);
+
+        // Pan law: equal-power panning
+        let pan_rad = (pan + 1.0) * std::f32::consts::PI / 4.0;
+        let left_gain = pan_rad.cos() * vol;
+        let right_gain = pan_rad.sin() * vol;
+
+        // Mixa mono para sa�da est�reo
+        for i in 0..len {
+            let sample = self.left_buffer[i];
+            left[i] = sample * left_gain;
+            right[i] = sample * right_gain;
+        }
+    }
 
 
 
