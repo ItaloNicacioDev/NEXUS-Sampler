@@ -130,8 +130,8 @@ pub struct LibraryGrid {
     pub instruments: Vec<BrowserInstrument>,
     pub items: Vec<LibraryItem>,
     pub selected_id: Option<String>,
-    /// instrument_id -> cover path (da biblioteca, se houver)
-    pub covers: HashMap<String, PathBuf>,
+    /// instrument_id -> optional cover path (da biblioteca, se houver)
+    pub covers: HashMap<String, Option<PathBuf>>,
     /// Cache of decoded cover textures.
     pub cover_cache: CoverCache,
 }
@@ -158,8 +158,8 @@ impl LibraryGrid {
         self.items = instruments.into_iter().map(LibraryItem::new).collect();
     }
 
-    /// Set cover paths (instrument_id -> cover path).
-    pub fn set_covers(&mut self, covers: HashMap<String, PathBuf>) {
+    /// Set cover paths (instrument_id -> optional cover path).
+    pub fn set_covers(&mut self, covers: HashMap<String, Option<PathBuf>>) {
         self.covers = covers;
     }
 
@@ -180,6 +180,10 @@ impl LibraryGrid {
                     let cover = self
                         .covers
                         .get(&item.instrument.id)
+                        .and_then(|p| match p {
+                            Some(path) => Some(path.as_path()),
+                            None => None,
+                        })
                         .and_then(|path| self.cover_cache.get(ui.ctx(), path));
                     if item.show(ui, theme, cover.as_ref()).is_some() {
                         load_instrument = Some(item.instrument.id.clone());
