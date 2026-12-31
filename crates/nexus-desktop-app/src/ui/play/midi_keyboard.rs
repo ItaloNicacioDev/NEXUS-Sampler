@@ -214,7 +214,7 @@ impl MidiKeyboard {
                         ui.advance_cursor_after_rect(response.rect);
                     } else {
                         x_offset += scaled_w;
-                        white_index += 1;
+                        _white_index += 1;
                         ui.add_space(scaled_w);
                     }
                 }
