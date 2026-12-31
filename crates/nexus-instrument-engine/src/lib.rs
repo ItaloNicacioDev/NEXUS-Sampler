@@ -21,14 +21,11 @@
 
 #![warn(missing_docs)]
 
-use arc_swap::ArcSwap;
-use crossbeam_channel::Sender;
 use nexus_core::{
     ArticulationDefinition, ArticulationType, CoreError, CoreResult,
     CcMapping, InstrumentDefinition, KeyswitchDefinition, PlaybackParameters,
     ZoneDefinition,
 };
-use nexus_format_readers::UniversalReader;
 use serde::{Deserialize, Serialize};
 use std::collections::HashMap;
 use std::io::Read;
