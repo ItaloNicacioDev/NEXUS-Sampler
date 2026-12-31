@@ -109,6 +109,9 @@ pub struct DesktopApp {
 
     // Cover cache for library cards
     library_cover_cache: crate::ui::shared::cover::CoverCache,
+
+    // Cover downloader (baixar capas da internet)
+    cover_downloader: crate::ui::services::cover_downloader::CoverDownloader,
 }
 
 /// Settings window tabs.
@@ -195,6 +198,10 @@ impl DesktopApp {
             ]),
 
             library_cover_cache: crate::ui::shared::cover::CoverCache::new(),
+
+            cover_downloader: crate::ui::services::cover_downloader::CoverDownloader::new(
+                &config_dir,
+            ),
         };
 
         // Restore persisted libraries (folders + scanned instruments)
@@ -486,7 +493,7 @@ impl eframe::App for DesktopApp {
                 } => {
                     let added = self
                         .library_manager
-                        .register_library(&dir, cover, instrument_paths);
+                        .register_library(&dir, cover.clone(), instrument_paths);
                     if added > 0 {
                         let _ = self.save_library_state();
                         let name = dir
@@ -494,6 +501,17 @@ impl eframe::App for DesktopApp {
                             .and_then(|n| n.to_str())
                             .unwrap_or("Biblioteca")
                             .to_string();
+
+                        // ── Processar capa da biblioteca ──
+                        // Se houve capa local encontrada na pasta, copiar para armazenamento permanente
+                        if let Some(cover_path) = &cover {
+                            let lib_id = format!(
+                                "lib_{}",
+                                self.hash_dir(&dir)
+                            );
+                            self.copy_cover_to_storage(&lib_id, &name, cover_path);
+                        }
+
                         self.notifications
                             .success(format!("Biblioteca adicionada: {}", name));
                     } else {
@@ -1521,6 +1539,93 @@ impl DesktopApp {
             theme_variant: self.theme.variant.label().to_string(),
         };
         self.persistence.save(&state)
+    }
+
+    /// Calcula o mesmo hash usado por LibraryManager::register_library para gerar o lib_id.
+    fn hash_dir(&self, dir: &std::path::Path) -> u64 {
+        let dir_str = dir.to_string_lossy().to_string();
+        dir_str
+            .bytes()
+            .fold(0u64, |acc, b| acc.wrapping_add(b as u64) * 31)
+    }
+
+    /// Copia uma capa encontrada na pasta da biblioteca para o armazenamento permanente do NEXUS
+    /// e registra no manifesto de capas.
+    fn copy_cover_to_storage(
+        &mut self,
+        lib_id: &str,
+        lib_name: &str,
+        cover_path: &std::path::Path,
+    ) {
+        // Se já temos uma capa válida para esta biblioteca, não sobrescreve
+        if self.cover_downloader.has_cover(lib_id) {
+            return;
+        }
+
+        // Determina o formato com base na extensão do arquivo
+        let format = cover_path
+            .extension()
+            .and_then(|e| e.to_str())
+            .map(|e| e.to_uppercase());
+
+        // Caminho de destino: <covers_dir>/<format>/<lib_id>.<ext>
+        let ext = cover_path.extension().and_then(|e| e.to_str()).unwrap_or("bin");
+        let format_dir = format.unwrap_or_default();
+        let safe_format: String = format_dir
+            .chars()
+            .filter(|c| c.is_alphanumeric() || *c == '-' || *c == '_')
+            .collect();
+        let dir = self
+            .cover_downloader
+            .covers_dir()
+            .join(&safe_format);
+        let _ = std::fs::create_dir_all(&dir);
+        let file_name = format!("{}.{}", lib_id, ext);
+        let dest_path = dir.join(&file_name);
+
+        // Copia o arquivo
+        match std::fs::copy(cover_path, &dest_path) {
+            Ok(_) => {
+                // Registra no manifesto
+                let obtained_at = std::time::SystemTime::now()
+                    .duration_since(std::time::UNIX_EPOCH)
+                    .unwrap()
+                    .as_secs()
+                    .to_string();
+
+                let entry = crate::ui::services::cover_manifest::CoverEntry {
+                    library_id: lib_id.to_string(),
+                    library_name: lib_name.to_string(),
+                    manufacturer: None,
+                    format: Some(format_dir.clone()),
+                    local_path: dest_path.clone(),
+                    source_url: None,
+                    obtained_at,
+                    validation_state:
+                        crate::ui::services::cover_manifest::CoverValidationState::Valid,
+                    failure_reason: None,
+                };
+
+                let _ = self
+                    .cover_downloader
+                    .manifest_store
+                    .insert_entry(entry);
+
+                // Atualiza a library_manager com o novo caminho da capa
+                if let Some(lib) = self
+                    .library_manager
+                    .collection
+                    .libraries
+                    .iter_mut()
+                    .find(|l| l.id == lib_id)
+                {
+                    lib.cover_path = Some(dest_path);
+                }
+            }
+            Err(e) => {
+                eprintln!("Falha ao copiar capa para armazenamento permanente: {}", e);
+            }
+        }
     }
 
     /// Settings window content: category column on the left, content on the right.
