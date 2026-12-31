@@ -10,6 +10,8 @@ use egui::Ui;
 pub struct LibraryBrowser {
     pub state: LibraryBrowserState,
     pub collection: LibraryCollection,
+    /// Instrumento selecionado no nível de instrumentos.
+    pub selected_instrument: Option<String>,
 }
 
 impl Default for LibraryBrowser {
@@ -23,6 +25,7 @@ impl LibraryBrowser {
         Self {
             state: LibraryBrowserState::Creators,
             collection: LibraryCollection::new(),
+            selected_instrument: None,
         }
     }
 
@@ -77,8 +80,8 @@ impl LibraryBrowser {
         let is_empty = libraries.is_empty();
         for lib in libraries {
             if ui.button(&lib.name).clicked() {
-                // Navigate to library view
-                let _ = lib;
+                // Abre a visualização de instrumentos da biblioteca.
+                self.state = LibraryBrowserState::Category(creator_id.to_string(), lib.id.clone());
             }
         }
         if is_empty {
@@ -86,7 +89,7 @@ impl LibraryBrowser {
         }
     }
 
-    fn show_categories(&mut self, ui: &mut Ui, theme: &Theme, _creator_id: &str, library_id: &str) {
+    fn show_categories(&mut self, ui: &mut Ui, theme: &Theme, creator_id: &str, library_id: &str) {
         ui.label(
             egui::RichText::new("Categorias")
                 .strong()
@@ -96,7 +99,8 @@ impl LibraryBrowser {
         let is_empty = categories.is_empty();
         for cat in categories {
             if ui.button(&cat.name).clicked() {
-                let _ = cat;
+                self.state =
+                    LibraryBrowserState::Instrument(creator_id.to_string(), library_id.to_string(), cat.id.clone());
             }
         }
         if is_empty {
@@ -120,7 +124,13 @@ impl LibraryBrowser {
         let instruments = self.collection.instruments_for_category(category_id);
         let is_empty = instruments.is_empty();
         for inst in instruments {
-            ui.label(format!("{} ({})", inst.name, inst.format));
+            let is_selected = self.selected_instrument.as_ref() == Some(&inst.id);
+            if ui
+                .selectable_label(is_selected, format!("{} ({})", inst.name, inst.format))
+                .clicked()
+            {
+                self.selected_instrument = Some(inst.id.clone());
+            }
         }
         if is_empty {
             ui.label(egui::RichText::new("Nenhum instrumento").color(theme.text_secondary));
