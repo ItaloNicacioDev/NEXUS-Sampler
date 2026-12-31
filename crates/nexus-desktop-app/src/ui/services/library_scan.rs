@@ -71,7 +71,7 @@ impl LibraryScanService {
 
             let mut paths = Vec::new();
             let mut found = 0usize;
-            walk_dir(&dir, tx, &mut found, &mut paths);
+            walk_dir(&dir, &tx, &mut found, &mut paths);
 
             let cover = find_cover_in_dir(&dir);
             let _ = tx.send(ScanMessage::Completed {
