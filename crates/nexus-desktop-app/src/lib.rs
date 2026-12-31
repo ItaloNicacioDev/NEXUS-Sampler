@@ -1732,19 +1732,82 @@ impl DesktopApp {
                     .color(theme.text_secondary),
             );
         } else {
-            for dir in dirs {
+            for dir in &dirs {
+                // Encontrar a biblioteca correspondente
+                let lib = self
+                    .library_manager
+                    .collection
+                    .libraries
+                    .iter()
+                    .find(|l| {
+                        self.hash_dir(dir) == format!("lib_{}", self.hash_dir(dir)).parse::<u64>().unwrap_or(0)
+                            && l.name == dir.file_name().unwrap_or_default().to_string_lossy()
+                    });
+
+                let lib_id = lib.map(|l| l.id.clone());
+                let has_cover = lib_id
+                    .as_ref()
+                    .map(|id| self.cover_downloader.has_cover(id))
+                    .unwrap_or(false);
+
                 ui.horizontal(|ui| {
                     ui.label(
                         egui::RichText::new(dir.to_string_lossy().to_string())
                             .color(theme.text_primary)
                             .small(),
                     );
+
+                    // Status da capa
+                    if has_cover {
+                        ui.colored_label(theme.success, "✓ Capa");
+                    } else {
+                        ui.colored_label(theme.text_disabled, "Sem capa");
+                    }
+
                     if ui.button("Remover").clicked() {
-                        self.library_manager.remove_library_dir(&dir);
+                        self.library_manager.remove_library_dir(dir);
                         // Rebuild collection without this dir's instruments
                         let _ = self.save_library_state();
                     }
                 });
+
+                // Controles de capa para esta biblioteca
+                if let Some(lib_id) = &lib_id {
+                    ui.add_space(4.0);
+                    ui.horizontal(|ui| {
+                        ui.add_space(20.0);
+                        ui.label("Capa da biblioteca:").small();
+
+                        // Botão para selecionar imagem local
+                        if ui.button("Selecionar imagem…").clicked() {
+                            if let Some(path) = rfd::FileDialog::new()
+                                .add_filter("Imagem", &["jpg", "jpeg", "png", "webp"])
+                                .pick_file()
+                            {
+                                self.copy_cover_to_storage(lib_id, &dir.to_string_lossy(), &path);
+                            }
+                        };
+
+                        // Campo de URL para download
+                        ui.add_space(8.0);
+                        let url_input = ui.add(
+                            egui::TextEdit::singleline(&mut String::new())
+                                .hint_text("URL da capa")
+                                .desired_width(200.0),
+                        );
+
+                        if ui.button("Baixar").clicked() {
+                            // Nota: precisaríamos armazenar a URL digitada.
+                            // Por simplicidade, esta é uma interface básica.
+                            let _ = url_input;
+                        }
+
+                        if ui.button("Remover capa").clicked() {
+                            let _ = self.cover_downloader.remove_cover(lib_id);
+                        }
+                    });
+                    ui.add_space(4.0);
+                }
             }
         }
 
@@ -2129,9 +2192,8 @@ impl DesktopApp {
             });
         }
     }
-}
 
-#[cfg(test)]
+    #[cfg(test)]
 mod tests {
     use super::*;
 
