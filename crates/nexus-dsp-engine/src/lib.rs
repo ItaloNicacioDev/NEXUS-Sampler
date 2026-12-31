@@ -4,8 +4,6 @@
 
 #![warn(missing_docs)]
 
-use nexus_core::Sample;
-
 /// ADSR envelope generator.
 pub struct AdsrEnvelope {
     pub attack_secs: f32,
