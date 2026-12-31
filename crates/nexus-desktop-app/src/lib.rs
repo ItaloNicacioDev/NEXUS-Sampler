@@ -1002,7 +1002,7 @@ impl DesktopApp {
 
             ui.with_layout(egui::Layout::right_to_left(egui::Align::Center), |ui| {
                 if ui.button("⚙️").clicked() {
-                    // Config
+                    self.settings_open = true;
                 }
                 ui.add_space(4.0);
                 if ui.button("☰").clicked() {
@@ -1277,55 +1277,23 @@ impl DesktopApp {
     fn show_biblioteca_tab(&mut self, ui: &mut egui::Ui) {
         let theme = self.theme.clone();
 
-        ui.label(
-            egui::RichText::new("Biblioteca")
-                .strong()
-                .size(20.0)
-                .color(theme.text_primary),
-        );
-        ui.add_space(8.0);
-
-        ui.label(
-            egui::RichText::new("Buscar biblioteca...")
-                .strong()
-                .size(13.0)
-                .color(theme.text_secondary),
-        );
-        ui.add_space(4.0);
-        self.search_filter.show(ui, &theme);
-        ui.add_space(12.0);
-
-        egui::CollapsingHeader::new("Filtros avançados")
-            .default_open(false)
-            .show(ui, |ui| {
-                ui.add_space(4.0);
-                ui.label(
-                    egui::RichText::new("Formato de arquivo")
-                        .strong()
-                        .size(13.0)
-                        .color(theme.text_secondary),
-                );
-                ui.add_space(4.0);
-
-                let filters = [
-                    ("WAV / AIFF / FLAC / OPUS", "audio"),
-                    ("SFZ", "sfz"),
-                    ("Kontakt (NKI/NKM/NCW/NICNT)", "kontakt"),
-                    ("EastWest (EWI)", "eastwest"),
-                    ("Decent Sampler (DSPRESET/DSLIBRARY)", "decent"),
-                ];
-                for (label, _key) in filters {
-                    let state = self.filter_states.entry(label.to_string()).or_insert(false);
-                    ui.horizontal(|ui| {
-                        ui.add_space(4.0);
-                        ui.checkbox(state, label);
-                        ui.add_space(4.0);
-                    });
-                    ui.add_space(4.0);
+        // Header: title + add library button
+        ui.horizontal(|ui| {
+            ui.label(
+                egui::RichText::new("Biblioteca")
+                    .strong()
+                    .size(20.0)
+                    .color(theme.text_primary),
+            );
+            ui.add_space(16.0);
+            if ui.button("+ Adicionar biblioteca").clicked() {
+                if let Some(dir) = rfd::FileDialog::new().pick_folder() {
+                    self.start_library_scan(dir.clone());
+                    self.library_manager.add_library_dir(dir);
+                    let _ = self.save_library_state();
                 }
-                ui.add_space(4.0);
-            });
-
+            }
+        });
         ui.add_space(12.0);
 
         let libraries: Vec<(String, String, Option<PathBuf>, usize, Vec<String>)> = self
@@ -1558,35 +1526,33 @@ impl DesktopApp {
                 }
             }
 
-        let Some(lib_id) = self.selected_library_id.clone() else {
-            return;
-        };
-        ui.add_space(16.0);
-        ui.separator();
-        ui.add_space(8.0);
-
-        ui.horizontal(|ui| {
-            if ui.button("◀ Voltar às bibliotecas").clicked() {
-                self.selected_library_id = None;
-                self.selected_instrument_id = None;
-            }
+        if let Some(lib_id) = self.selected_library_id.clone() {
+            ui.add_space(16.0);
+            ui.separator();
             ui.add_space(8.0);
-            let lib_name = self
-                .library_manager
-                .collection
-                .libraries
-                .iter()
-                .find(|l| l.id == lib_id.as_str())
-                .map(|l| l.name.clone())
-                .unwrap_or_default();
-            ui.label(
-                egui::RichText::new(lib_name)
-                    .strong()
-                    .size(16.0)
-                    .color(theme.text_primary),
-            );
-        });
-        ui.add_space(12.0);
+
+            ui.horizontal(|ui| {
+                if ui.button("◀ Voltar às bibliotecas").clicked() {
+                    self.selected_library_id = None;
+                    self.selected_instrument_id = None;
+                }
+                ui.add_space(8.0);
+                let lib_name = self
+                    .library_manager
+                    .collection
+                    .libraries
+                    .iter()
+                    .find(|l| l.id == lib_id.as_str())
+                    .map(|l| l.name.clone())
+                    .unwrap_or_default();
+                ui.label(
+                    egui::RichText::new(lib_name)
+                        .strong()
+                        .size(16.0)
+                        .color(theme.text_primary),
+                );
+            });
+            ui.add_space(12.0);
 
         let lib_instrument_ids: Vec<String> = self
             .library_manager
@@ -1714,70 +1680,14 @@ impl DesktopApp {
                     self.selected_instrument_id = Some(inst_id.clone());
                     self.load_instrument_by_id(&inst_id);
                 }
-
-        ui.add_space(16.0);
-        ui.with_layout(egui::Layout::bottom_up(egui::Align::Center), |ui| {
-            let btn_size = 56.0;
-            let (rect, response) = ui.allocate_exact_size(
-                [btn_size, btn_size].into(),
-                egui::Sense::click(),
-            );
-            let center = rect.center();
-            let hovered = response.hovered();
-            let painter = ui.painter();
-
-            painter.circle_filled(
-                center,
-                btn_size / 2.0,
-                if hovered { theme.accent_hover } else { theme.accent },
-            );
-            painter.circle_stroke(
-                center,
-                btn_size / 2.0,
-                egui::Stroke::new(1.5_f32, theme.border),
-            );
-
-            let half = btn_size / 4.0;
-            let line_stroke = egui::Stroke::new(3.0_f32, egui::Color32::WHITE);
-            painter.line_segment(
-                [
-                    egui::pos2(center.x - half, center.y),
-                    egui::pos2(center.x + half, center.y),
-                ],
-                line_stroke,
-            );
-            painter.line_segment(
-                [
-                    egui::pos2(center.x, center.y - half),
-                    egui::pos2(center.x, center.y + half),
-                ],
-                line_stroke,
-            );
-
-            ui.add_space(8.0);
-            ui.label(
-                egui::RichText::new("Adicionar biblioteca")
-                    .color(theme.text_primary)
-                    .strong(),
-            );
-
-            if response.hovered() {
-                ui.ctx().set_cursor_icon(egui::CursorIcon::PointingHand);
-            }
-            if response.clicked() {
-                if let Some(dir) = rfd::FileDialog::new().pick_folder() {
-                    self.start_library_scan(dir);
-                }
             }
 
             if let Some(err) = &self.scan_error {
                 ui.add_space(8.0);
                 ui.colored_label(theme.error, err);
             }
-        });
+        }
     }
-}
-
 }
 impl Default for DesktopApp {
     fn default() -> Self {
