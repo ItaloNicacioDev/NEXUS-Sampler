@@ -841,6 +841,62 @@ impl DesktopApp {
         }
     }
 
+    /// Carrega as texturas dos cards de formato (sob demanda, uma única vez).
+    fn load_format_card_textures(&mut self, ctx: &egui::Context) {
+        if self.format_textures_loaded {
+            return;
+        }
+
+        let assets_dir = std::path::Path::new(env!("CARGO_MANIFEST_DIR"))
+            .parent()
+            .unwrap()
+            .join("assets")
+            .join("format_covers");
+
+        let format_images = [
+            ("WAV / AIFF / FLAC / OPUS", "audio-formats.webp"),
+            ("SFZ", "sfz.webp"),
+            ("Kontakt (NKI/NKM/NCW/NICNT)", "kontakt.webp"),
+            ("EastWest (EWI)", "eastwest.webp"),
+            ("Decent Sampler (DSPRESET/DSLIBRARY)", "decent-sampler.webp"),
+        ];
+
+        for (label, filename) in &format_images {
+            if self.format_textures.contains_key(*label) {
+                continue;
+            }
+            let path = assets_dir.join(filename);
+            if let Ok(reader) = image::ImageReader::open(&path) {
+                if let Ok(img) = reader.decode() {
+                    let rgba = img.to_rgba8();
+                    let dimensions = rgba.dimensions();
+                    let color_image = egui::ColorImage::from_rgba_unmultiplied(
+                        [dimensions.0 as usize, dimensions.1 as usize],
+                        rgba.as_raw(),
+                    );
+                    let texture = ctx.load_texture(
+                        format!("format_card_{}", label),
+                        color_image,
+                        egui::TextureOptions::default(),
+                    );
+                    self.format_textures.insert(label.to_string(), texture);
+                } else {
+                    eprintln!(
+                        "Falha ao decodificar imagem do card de formato: {:?}",
+                        path
+                    );
+                }
+            } else {
+                eprintln!(
+                    "Falha ao abrir imagem do card de formato: {:?}",
+                    path
+                );
+            }
+        }
+
+        self.format_textures_loaded = true;
+    }
+
     fn show_search_filters_sidebar(&mut self, ui: &mut egui::Ui) {
         let theme = self.theme.clone();
 
@@ -853,32 +909,149 @@ impl DesktopApp {
 
             ui.add_space(16.0);
 
-            egui::CollapsingHeader::new("Filtros")
-                .default_open(false)
-                .show(ui, |ui| {
-                    ui.add_space(4.0);
+            // Cards de formato — substituem os antigos botões de rádio
+            ui.label(
+                egui::RichText::new("Formato de arquivo")
+                    .strong()
+                    .size(13.0)
+                    .color(theme.text_secondary),
+            );
+            ui.add_space(8.0);
 
-                    let filters = [
-                        "WAV / AIFF / FLAC / OPUS",
-                        "SFZ",
-                        "Kontakt (NKI/NKM/NCW/NICNT)",
-                        "EastWest (EWI)",
-                        "Decent Sampler (DSPRESET/DSLIBRARY)",
-                    ];
-                    for label in filters {
-                        let state = self.filter_states.entry(label.to_string()).or_insert(false);
+            self.load_format_card_textures(ui.ctx());
+
+            // Cards organizados em uma coluna (uma por linha para caber na sidebar de 260px)
+            let card_width = 220.0;
+            let card_height = 110.0;
+            let spacing = 10.0;
+
+            let filters: Vec<(&str, &str)> = vec![
+                ("WAV / AIFF / FLAC / OPUS", "Bibliotecas de samples em áudio"),
+                ("SFZ", "Ecossistema SFZ gratuito e aberto"),
+                ("Kontakt (NKI/NKM/NCW/NICNT)", "Instruments Kontakt Native Instruments"),
+                ("EastWest (EWI)", "Bibliotecas EastWest Hollywood"),
+                ("Decent Sampler (DSPRESET/DSLIBRARY)", "Bibliotecas Decent Sampler"),
+            ];
+
+            for (label, desc) in &filters {
+                let label_str = (*label).to_string();
+                let desc_str = (*desc).to_string();
+                let is_active = *self
+                    .filter_states
+                    .entry(label_str.clone())
+                    .or_insert(false);
+
+                let texture = self.format_textures.get(*label);
+
+                let img_size = 70.0;
+
+                // Card container
+                egui::Frame::none()
+                    .fill(if is_active {
+                        theme.bg_active
+                    } else {
+                        theme.bg_panel
+                    })
+                    .stroke(egui::Stroke::new(
+                        if is_active {
+                            2.0_f32
+                        } else {
+                            1.0_f32
+                        },
+                        if is_active {
+                            theme.accent
+                        } else {
+                            theme.border
+                        },
+                    ))
+                    .rounding(8.0)
+                    .inner_margin(egui::Margin::same(8.0))
+                    .show(ui, |ui| {
+                        ui.set_min_size(egui::Vec2::new(card_width, card_height));
+                        ui.set_max_size(egui::Vec2::new(card_width, card_height));
+
                         ui.horizontal(|ui| {
-                            ui.add_space(4.0);
-                            ui.checkbox(state, label);
-                            ui.add_space(4.0);
+                            // Imagem à esquerda
+                            if let Some(tex) = texture {
+                                ui.add(
+                                    egui::Image::new(tex)
+                                        .max_size(egui::Vec2::splat(img_size)),
+                                );
+                            } else {
+                                // Placeholder se imagem não carregou
+                                egui::Frame::none()
+                                    .fill(theme.bg_surface)
+                                    .rounding(6.0)
+                                    .inner_margin(egui::Margin::same(12.0))
+                                    .show(ui, |ui| {
+                                        ui.set_min_size(egui::Vec2::splat(img_size));
+                                        ui.label(
+                                            egui::RichText::new("📁")
+                                                .size(24.0)
+                                                .color(theme.text_disabled),
+                                        );
+                                    });
+                            }
+
+                            ui.add_space(10.0);
+
+                            // Texto à direita
+                            ui.vertical(|ui| {
+                                ui.set_min_width(0.0);
+                                ui.add_space(2.0);
+                                ui.label(
+                                    egui::RichText::new(&label_str)
+                                        .strong()
+                                        .size(12.0)
+                                        .color(theme.text_primary),
+                                );
+                                ui.add_space(2.0);
+                                ui.label(
+                                    egui::RichText::new(&desc_str)
+                                        .size(10.0)
+                                        .color(theme.text_secondary),
+                                );
+                                ui.add_space(2.0);
+                            });
+
+                            ui.with_layout(
+                                egui::Layout::right_to_left(egui::Align::Center),
+                                |ui| {
+                                    // Indicador de seleção
+                                    if is_active {
+                                        ui.label(
+                                            egui::RichText::new("●")
+                                                .color(theme.accent)
+                                                .size(14.0),
+                                        );
+                                    }
+                                    ui.add_space(4.0);
+                                },
+                            );
                         });
-                        ui.add_space(4.0);
+                    });
+
+                // Tornar o card clicável — usar uma área invisível sobre o card
+                let card_rect = ui.available_rect_before_wrap();
+                let response = ui.interact(
+                    card_rect,
+                    ui.id().with(label_str.clone()),
+                    egui::Sense::click(),
+                );
+                if response.clicked() {
+                    // Alternar seleção: desmarcar todos, marcar apenas este
+                    for (k, v) in self.filter_states.iter_mut() {
+                        *v = k == &label_str;
                     }
+                }
+                if response.hovered() {
+                    ui.ctx().set_cursor_icon(egui::CursorIcon::PointingHand);
+                }
 
-                    ui.add_space(4.0);
-                });
+                ui.add_space(spacing);
+            }
 
-            ui.add_space(16.0);
+            ui.add_space(4.0);
         });
     }
 
