@@ -633,9 +633,16 @@ impl eframe::App for DesktopApp {
         // ── Settings window ──
         if self.settings_open {
             let mut settings_open = self.settings_open;
+            let screen_rect = ctx.available_rect();
+            let win_size = egui::Vec2::new(640.0, 420.0);
+            let win_pos = egui::pos2(
+                (screen_rect.width() - win_size.x) / 2.0,
+                (screen_rect.height() - win_size.y) / 2.0,
+            );
             egui::Window::new("Configurações")
                 .open(&mut settings_open)
-                .fixed_size([640.0, 420.0])
+                .fixed_size(win_size)
+                .default_pos(win_pos)
                 .collapsible(false)
                 .resizable(false)
                 .show(ctx, |ui| {
@@ -644,15 +651,15 @@ impl eframe::App for DesktopApp {
             self.settings_open = settings_open;
         }
 
-        // Notifications (bottom-right corner)
+        // Notifications (bottom-right, above gear button to avoid overlap)
         let screen_rect = ctx.available_rect();
-        let notify_pos = egui::pos2(screen_rect.right() - 300.0, screen_rect.bottom() - 200.0);
+        let notify_pos = egui::pos2(screen_rect.right() - 320.0, screen_rect.bottom() - 280.0);
         let notifications = &mut self.notifications;
         let theme_ref = &self.theme;
         egui::Area::new(egui::Id::new("notifications"))
             .fixed_pos(notify_pos)
             .show(ctx, |ui| {
-                ui.with_layout(egui::Layout::bottom_up(egui::Align::Center), |ui| {
+                ui.with_layout(egui::Layout::bottom_up(egui::Align::Max), |ui| {
                     notifications.show(ui, theme_ref);
                 });
             });
@@ -699,25 +706,29 @@ impl DesktopApp {
     }
 
     /// Play tab: shows playable instruments as cards with cover + name.
+    /// When an instrument is loaded, shows the instrument screen with knobs.
     /// Click loads the instrument, opens its controls and activates the keyboard.
     fn show_play_tab(&mut self, ui: &mut egui::Ui) {
         let theme = self.theme.clone();
 
-        // Header with back button when an instrument is selected
-        if self.selected_instrument_id.is_some() {
+        // If an instrument is loaded, show the instrument screen with controls
+        if self.instrument_view.definition.is_some() {
             ui.horizontal(|ui| {
                 if ui.button("◀ Voltar").clicked() {
                     self.selected_instrument_id = None;
+                    self.instrument_view.clear();
                 }
                 ui.add_space(8.0);
                 ui.label(
-                    egui::RichText::new("Instrumentos")
+                    egui::RichText::new("Instrumento")
                         .strong()
                         .size(16.0)
                         .color(theme.text_primary),
                 );
             });
             ui.add_space(12.0);
+            self.show_instrument_screen(ui);
+            return;
         }
 
         // Collect playable instruments (clone data to avoid borrow conflicts)
@@ -850,6 +861,11 @@ impl DesktopApp {
     /// "+" circular button centered at the bottom, above the keyboard.
     fn show_biblioteca_tab(&mut self, ui: &mut egui::Ui) {
         let theme = self.theme.clone();
+
+        // Capture the full panel rect BEFORE any content is laid out,
+        // so the "+" button position is calculated from the full available area
+        // and not from the shrunk remaining space after sections.
+        let panel_max_rect = ui.max_rect();
 
         // Collect instruments by format (clone data to avoid borrow conflicts)
         let all_instruments: Vec<(String, String, String)> = self
@@ -1028,14 +1044,13 @@ impl DesktopApp {
             );
         }
 
-        // ── "+" button: calculated from ui.max_rect() ──
+        // ── "+" button: calculated from panel_max_rect captured at start ──
         // Centro horizontal, 64 px acima da borda inferior do CentralPanel.
         // Círculo de 56 px, "+" desenhado por duas linhas brancas, texto abaixo.
-        let max_rect = ui.max_rect();
         let btn_size = 56.0;
         let btn_center = egui::pos2(
-            max_rect.center().x,
-            max_rect.bottom() - 64.0,
+            panel_max_rect.center().x,
+            panel_max_rect.bottom() - 64.0,
         );
         let btn_rect = egui::Rect::from_center_size(btn_center, egui::Vec2::splat(btn_size));
 
@@ -1072,7 +1087,7 @@ impl DesktopApp {
 
         // Texto abaixo do botão
         let label_rect = egui::Rect::from_center_size(
-            egui::pos2(max_rect.center().x, max_rect.bottom() - 64.0 - 20.0),
+            egui::pos2(panel_max_rect.center().x, panel_max_rect.bottom() - 64.0 - 20.0),
             egui::Vec2::new(160.0, 20.0),
         );
         ui.painter().text(
@@ -1094,7 +1109,7 @@ impl DesktopApp {
 
         if let Some(err) = &self.scan_error {
             let err_rect = egui::Rect::from_center_size(
-                egui::pos2(max_rect.center().x, max_rect.bottom() - 64.0 - 48.0),
+                egui::pos2(panel_max_rect.center().x, panel_max_rect.bottom() - 64.0 - 48.0),
                 egui::Vec2::new(200.0, 16.0),
             );
             ui.painter().text(
@@ -1266,18 +1281,27 @@ impl DesktopApp {
                     ] {
                         let is_active = self.settings_tab == tab;
                         let btn_rect = ui.available_rect_before_wrap();
-                        let response = ui.selectable_label(is_active, tab.label());
-                        if response.clicked() {
-                            self.settings_tab = tab;
+
+                        // Draw active background BEFORE the label so text is visible on top
+                        if is_active {
+                            ui.painter().rect_filled(btn_rect.shrink(4.0), 6.0, theme.accent);
                         }
 
-                        // Highlight background for active category
-                        if is_active {
-                            ui.painter().rect_filled(
-                                btn_rect.shrink(4.0),
-                                6.0,
-                                theme.accent,
-                            );
+                        // Draw label manually so we control text color on active bg
+                        let response = ui.add(
+                            egui::Label::new(
+                                egui::RichText::new(tab.label())
+                                    .strong()
+                                    .color(if is_active {
+                                        egui::Color32::WHITE
+                                    } else {
+                                        theme.text_secondary
+                                    }),
+                            )
+                            .sense(egui::Sense::click()),
+                        );
+                        if response.clicked() {
+                            self.settings_tab = tab;
                         }
 
                         ui.add_space(6.0);
