@@ -9,7 +9,7 @@ fn main() -> eframe::Result {
     let options = NativeOptions {
         viewport: egui::ViewportBuilder::default()
             .with_title("NEXUS Sampler")
-            .with_inner_size([1200.0, 800.0])
+            .with_inner_size([1280.0, 720.0])
             .with_min_inner_size([800.0, 600.0]),
         ..Default::default()
     };
