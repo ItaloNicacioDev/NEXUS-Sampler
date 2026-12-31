@@ -224,8 +224,8 @@ impl ParameterPanel {
                 egui::Frame::none()
                     .fill(theme.bg_panel)
                     .stroke(egui::Stroke::new(1.0_f32, theme.border))
-                    .rounding(8.0)
-                    .inner_margin(egui::Margin::same(8.0))
+                    .rounding(10.0)
+                    .inner_margin(egui::Margin::same(10.0))
                     .show(ui, |ui| {
                         ui.set_min_width(280.0);
                         ui.label(
