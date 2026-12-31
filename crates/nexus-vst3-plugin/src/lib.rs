@@ -339,7 +339,7 @@ impl PluginInstance {
         }
     }
 
-    pub fn process_multi_output(&mut self, buffers: &mut [&mut [Sample]], num_channels: u32) {
+    pub fn process_multi_output(&mut self, buffers: &mut [&mut [Sample]], _num_channels: u32) {
         let len = buffers.iter().map(|b| b.len()).min().unwrap_or(0).min(self.left_buffer.len());
 
         // Preenche buffers pr?-alocados com sil?ncio
@@ -359,7 +359,7 @@ impl PluginInstance {
         // Pan law: equal-power panning
         let pan_rad = (pan + 1.0) * std::f32::consts::PI / 4.0;
         let left_gain = pan_rad.cos() * vol;
-        let right_gain = pan_rad.sin() * vol;
+        let _right_gain = pan_rad.sin() * vol;
 
         // Verifica se algum bus est? em solo
         let any_solo = self.output_buses.iter().any(|b| b.is_soloed());
@@ -477,7 +477,7 @@ impl PluginInstance {
     /// Processa um evento MIDI bruto (3 bytes: status, data1, data2).
     /// Chamado pelo host VST3 via nexus_midi_event.
     pub fn midi_event(&mut self, status: u8, data1: u8, data2: u8) {
-        let bytes = [status, data1, data2];
+        let _bytes = [status, data1, data2];
         let status_high = status & 0xF0;
         let channel = status & 0x0F;
 
@@ -596,6 +596,12 @@ impl PluginInstance {
         }
     }
 
+    /// Carrega um instrumento no sample engine.
+    pub fn load_instrument(&mut self, path: &str) -> CoreResult<LoadHandle> {
+        self.loaded_instrument_path = Some(path.to_string());
+        self.sample_engine.load_wav(path)
+    }
+
     /// Restaura o estado salvo de um projeto DAW.
     pub fn restore_state(&mut self, state: &PluginState) -> CoreResult<()> {
         self.state.volume.store(state.volume, Ordering::Relaxed);
@@ -612,7 +618,7 @@ impl PluginInstance {
         self.is_active.store(state.is_active, Ordering::Relaxed);
         *self.current_articulation.lock().unwrap() = state.current_articulation.clone();
         if let Some(ref path) = state.loaded_instrument_path {
-            self.load_instrument(path)?;
+            let _ = self.load_instrument(path)?;
         }
         Ok(())
     }
