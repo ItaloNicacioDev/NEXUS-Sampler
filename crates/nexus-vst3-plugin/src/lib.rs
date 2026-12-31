@@ -434,8 +434,6 @@ impl PluginInstance {
             }
         }
     }
-/// Process audio into multiple output buses (lock-free, no allocations).
-
 
 
 
