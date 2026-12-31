@@ -570,8 +570,11 @@ impl DesktopApp {
         let theme = self.theme.clone();
 
         ui.horizontal(|ui| {
-            ui.allocate_ui(egui::Vec2::new(150.0, ui.available_height()), |left_ui| {
-                left_ui.add_space(8.0);
+            // Left panel: tabs (fixed width, vertical stack)
+            ui.vertical(|ui| {
+                ui.set_min_width(150.0);
+                ui.set_max_width(150.0);
+                ui.add_space(8.0);
 
                 for tab in [
                     SettingsTab::Appearance,
@@ -581,13 +584,9 @@ impl DesktopApp {
                 ] {
                     let is_active = self.settings_tab == tab;
 
-                    if is_active {
-                        let btn_rect = left_ui.available_rect_before_wrap();
-                        left_ui.painter().rect_filled(btn_rect.shrink(4.0), 6.0, theme.accent);
-                    }
-
-                    let response = left_ui.add(
-                        egui::Label::new(
+                    // Draw active tab background behind the actual button rect
+                    let response = ui.add(
+                        egui::Button::new(
                             egui::RichText::new(tab.label())
                                 .strong()
                                 .color(if is_active {
@@ -596,20 +595,27 @@ impl DesktopApp {
                                     theme.text_secondary
                                 }),
                         )
+                        .fill(if is_active {
+                            theme.accent
+                        } else {
+                            theme.bg_surface
+                        })
                         .sense(egui::Sense::click()),
                     );
+
                     if response.clicked() {
                         self.settings_tab = tab;
                     }
 
-                    left_ui.add_space(6.0);
+                    ui.add_space(4.0);
                 }
 
-                left_ui.add_space(8.0);
+                ui.add_space(8.0);
             });
 
             ui.add_space(12.0);
 
+            // Right panel: tab content
             ui.allocate_ui(ui.available_size(), |mut right_ui| {
                 right_ui.set_min_width(0.0);
                 right_ui.set_max_width(f32::INFINITY);
