@@ -33,7 +33,7 @@ impl SoundBlock {
         egui::Frame::none()
             .fill(theme.bg_panel)
             .stroke(egui::Stroke::new(1.0, theme.border))
-            .inner_margin(8.0)
+            .inner_margin(10.0)
             .show(ui, |ui| {
                 // Header with name and enable toggle
                 ui.horizontal(|ui| {
