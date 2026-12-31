@@ -37,7 +37,7 @@ use crate::ui::play::{
 use crate::ui::services::{
     instrument_loader::InstrumentLoaderService,
     library_manager::LibraryManager,
-    library_scan::LibraryScanService,
+    library_scan::{LibraryScanService, ScanMessage},
     notifications::NotificationManager,
     persistence::PersistenceManager,
 };
@@ -302,6 +302,40 @@ impl DesktopApp {
         });
         self.loaded_instrument = Some(path.to_string());
         Ok(())
+    }
+
+    fn load_instrument_by_id(&mut self, id: &str) {
+        if let Some(inst) = self
+            .library_manager
+            .collection
+            .instruments
+            .iter()
+            .find(|i| i.id == id)
+        {
+            let path = inst.file_path.clone();
+            self.selected_instrument_id = Some(id.to_string());
+            self.loaded_instrument = Some(id.to_string());
+            if let Some(p) = path.to_str() {
+                let _ = self.load_instrument(p);
+            }
+        }
+    }
+
+    fn save_library_state(&mut self) {
+        let state = crate::ui::services::persistence::AppState {
+            schema_version: crate::ui::services::persistence::SCHEMA_VERSION,
+            library_collection: self.library_manager.collection.clone(),
+            favorite_instrument_ids: self.favorites_recents.favorites.clone(),
+            recent_instrument_ids: self.favorites_recents.recents.clone(),
+            library_dirs: self.library_manager.library_dirs.clone(),
+            window_size: None,
+            theme_variant: "Dark".to_string(),
+        };
+        let _ = self.persistence.save(&state);
+    }
+
+    fn show_instrument_screen(&mut self, ui: &mut egui::Ui) {
+        self.show_performance_area(ui);
     }
 
     pub fn midi_note_on(&mut self, note: u8, velocity: u8, channel: u8) {
@@ -632,6 +666,7 @@ impl DesktopApp {
             );
         } else {
             for dir in &dirs {
+                let dir_clone = dir.clone();
                 let lib_in_dir = self
                     .library_manager
                     .collection
@@ -640,6 +675,7 @@ impl DesktopApp {
                     .find(|l| l.name == dir.file_name().unwrap_or_default().to_string_lossy());
 
                 let lib_id = lib_in_dir.map(|l| l.id.clone());
+                let lib_name = lib_in_dir.map(|l| l.name.clone());
                 let has_cover = lib_id
                     .as_ref()
                     .map(|id| self.cover_downloader.has_cover(id))
@@ -647,7 +683,7 @@ impl DesktopApp {
 
                 ui.horizontal(|ui| {
                     ui.label(
-                        egui::RichText::new(dir.to_string_lossy().to_string())
+                        egui::RichText::new(dir_clone.to_string_lossy().to_string())
                             .color(theme.text_primary)
                             .small(),
                     );
@@ -659,29 +695,33 @@ impl DesktopApp {
                     }
 
                     if ui.button("Remover").clicked() {
-                        self.library_manager.remove_library_dir(dir);
+                        self.library_manager.remove_library_dir(&dir_clone);
                         let _ = self.save_library_state();
                     }
                 });
 
-                if let Some(lib) = lib_in_dir {
+                if let Some(lib_name) = lib_name {
                     ui.add_space(4.0);
                     ui.horizontal(|ui| {
                         ui.add_space(20.0);
-                        ui.label("Capa:").small();
+                        ui.label(egui::RichText::new("Capa:").small());
 
                         if ui.button("Selecionar imagem…").clicked() {
                             if let Some(path) = rfd::FileDialog::new()
                                 .add_filter("Imagem", &["jpg", "jpeg", "png", "webp"])
                                 .pick_file()
                             {
-                                self.copy_cover_to_storage(&lib.id, &lib.name, &path);
+                                self.copy_cover_to_storage(
+                                    lib_id.as_deref().unwrap_or(""),
+                                    &lib_name,
+                                    &path,
+                                );
                             }
                         }
 
                         ui.add_space(8.0);
                         if ui.button("Remover capa").clicked() {
-                            let _ = self.cover_downloader.remove_cover(&lib.id);
+                            let _ = self.cover_downloader.remove_cover(lib_id.as_deref().unwrap_or(""));
                         }
                     });
                     ui.add_space(4.0);
@@ -994,7 +1034,7 @@ impl DesktopApp {
                             egui::RichText::new(&def.name)
                                 .strong()
                                 .size(20.0)
-                                .color(theme.text_primary),
+                                .color(self.theme.text_primary),
                         );
                         ui.add_space(4.0);
 
@@ -1168,10 +1208,10 @@ impl DesktopApp {
                         .show(ui, |ui| {
                             ui.set_min_size(egui::Vec2::new(card_w, card_h));
                             ui.vertical_centered(|ui| {
-                                let cover_size = 72.0;
+                                let center_size = 72.0;
                                 let cover_rect = egui::Rect::from_center_size(
-                                    egui::pos2(ui.cursor().min.x + cover_size / 2.0, ui.cursor().min.y + cover_size / 2.0),
-                                    egui::Vec2::splat(cover_size),
+                                    egui::pos2(ui.cursor().min.x + center_size / 2.0, ui.cursor().min.y + center_size / 2.0),
+                                    egui::Vec2::splat(center_size),
                                 );
                                 ui.painter().rect_filled(cover_rect, 8.0, theme.bg_surface);
                                 ui.painter().rect_stroke(
@@ -1389,13 +1429,13 @@ impl DesktopApp {
                             .show(ui, |ui| {
                                 ui.set_min_size(egui::Vec2::new(card_w, card_h));
                                 ui.vertical_centered(|ui| {
-                                    let cover_size = 140.0;
+                                    let center_size = 140.0;
                                     let cover_rect = egui::Rect::from_center_size(
                                         egui::pos2(
-                                            ui.cursor().min.x + cover_size / 2.0,
-                                            ui.cursor().min.y + cover_size / 2.0,
+                                            ui.cursor().min.x + center_size / 2.0,
+                                            ui.cursor().min.y + center_size / 2.0,
                                         ),
-                                        egui::Vec2::splat(cover_size),
+                                        egui::Vec2::splat(center_size),
                                     );
 
                                     ui.painter().rect_filled(cover_rect, 10.0, theme.bg_surface);
@@ -1511,7 +1551,6 @@ impl DesktopApp {
                     self.selected_instrument_id = None;
                 }
             }
-        }
 
         let Some(lib_id) = self.selected_library_id.clone() else {
             return;
@@ -1531,7 +1570,7 @@ impl DesktopApp {
                 .collection
                 .libraries
                 .iter()
-                .find(|l| l.id == &lib_id)
+                .find(|l| l.id == lib_id.as_str())
                 .map(|l| l.name.clone())
                 .unwrap_or_default();
             ui.label(
@@ -1548,7 +1587,7 @@ impl DesktopApp {
             .collection
             .instruments
             .iter()
-            .filter(|i| i.library_id == &lib_id)
+            .filter(|i| i.library_id == lib_id.as_str())
             .map(|i| i.id.clone())
             .collect();
 
@@ -1557,7 +1596,7 @@ impl DesktopApp {
             .collection
             .instruments
             .iter()
-            .filter(|i| i.library_id == &lib_id)
+            .filter(|i| i.library_id == lib_id.as_str())
             .cloned()
             .collect();
 
@@ -1607,10 +1646,10 @@ impl DesktopApp {
                                     let center_size = 64.0;
                                     let cover_rect = egui::Rect::from_center_size(
                                         egui::pos2(
-                                            ui.cursor().min.x + cover_size / 2.0,
-                                            ui.cursor().min.y + cover_size / 2.0,
+                                            ui.cursor().min.x + center_size / 2.0,
+                                            ui.cursor().min.y + center_size / 2.0,
                                         ),
-                                        egui::Vec2::splat(cover_size),
+                                        egui::Vec2::splat(center_size),
                                     );
                                     ui.painter().rect_filled(cover_rect, 8.0, theme.bg_surface);
                                     ui.painter().rect_stroke(
@@ -1654,11 +1693,11 @@ impl DesktopApp {
 
                         let card_rect = ui.available_rect_before_wrap();
                         let response = ui.interact(
-                            inst_rect,
+                            card_rect,
                             ui.id().with(&inst.id),
                             egui::Sense::click(),
                         );
-                        if inst_response.clicked() {
+                        if response.clicked() {
                             clicked_inst_id = Some(inst.id.clone());
                         }
                         ui.end_row();
@@ -1666,7 +1705,7 @@ impl DesktopApp {
                 });
 
                 if let Some(inst_id) = clicked_inst_id {
-                    self.selected_instrument_id = Some(inst_id);
+                    self.selected_instrument_id = Some(inst_id.clone());
                     self.load_instrument_by_id(&inst_id);
                 }
 
@@ -1733,6 +1772,7 @@ impl DesktopApp {
     }
 }
 
+}
 impl Default for DesktopApp {
     fn default() -> Self {
         Self::new()
