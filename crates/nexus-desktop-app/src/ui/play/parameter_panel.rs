@@ -281,6 +281,7 @@ impl ParameterPanel {
 #[cfg(test)]
 mod tests {
     use super::*;
+    use nexus_core::{CcMapping, EnvelopeDefinition, PlaybackParameters};
 
     #[test]
     fn parameter_panel_default() {
