@@ -12,7 +12,7 @@
 
 #![warn(missing_docs)]
 
-use crossbeam_channel::{Receiver, Sender};
+use crossbeam_channel::Sender;
 use midir::{MidiInput, MidiInputConnection};
 use nexus_core::{cc, MidiMessage};
 use std::sync::atomic::{AtomicBool, Ordering};
