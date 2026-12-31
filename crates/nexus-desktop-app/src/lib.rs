@@ -19,6 +19,7 @@ use nexus_midi_engine::MidiEngine;
 use nexus_sample_engine::{AudioCommand, MemoryBudget, SampleEngine};
 use nexus_settings::Settings;
 use rfd::FileDialog;
+use std::path::PathBuf;
 
 pub mod ui;
 
@@ -36,6 +37,7 @@ use crate::ui::play::{
 use crate::ui::services::{
     instrument_loader::InstrumentLoaderService,
     library_manager::LibraryManager,
+    library_scan::LibraryScanService,
     notifications::NotificationManager,
     persistence::PersistenceManager,
 };
@@ -65,6 +67,11 @@ pub struct DesktopApp {
 
     // Sidebar (collapsible)
     sidebar_open: bool,
+
+    // Biblioteca / scan state
+    app_tab: AppTab,
+    library_scan_service: LibraryScanService,
+    scan_error: Option<String>,
 
     // Main tab components
     instrument_view: InstrumentView,
@@ -114,6 +121,10 @@ impl DesktopApp {
             persistence,
 
             sidebar_open: true,
+
+            app_tab: AppTab::default(),
+            library_scan_service: LibraryScanService::new(),
+            scan_error: None,
 
             instrument_view: InstrumentView::new(),
             articulation_view: ArticulationView::new(),
