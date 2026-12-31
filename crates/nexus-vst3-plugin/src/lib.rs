@@ -394,8 +394,6 @@ impl PluginInstance {
     }
 
     pub fn process_multi_output(&mut self, buffers: &mut [&mut [Sample]], num_channels: u32) {
-/// Each bus receives the same mono mix with independent gain/mute/solo.
-pub fn process_multi_output(&mut self, buffers: &mut [&mut [Sample]], num_channels: u32) {
     let len = buffers.iter().map(|b| b.len()).min().unwrap_or(0).min(self.left_buffer.len());
 
     // Preenche buffers pr�-alocados com sil�ncio
@@ -436,10 +434,6 @@ pub fn process_multi_output(&mut self, buffers: &mut [&mut [Sample]], num_channe
             }
         }
     }
-}
-
-    }
-
 /// Process audio into multiple output buses (lock-free, no allocations).
 
 
