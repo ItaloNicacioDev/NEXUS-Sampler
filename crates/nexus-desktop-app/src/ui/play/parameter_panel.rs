@@ -61,7 +61,7 @@ impl ParameterPanel {
     pub fn from_instrument(&mut self, def: &nexus_core::InstrumentDefinition) {
         self.parameters.clear();
 
-        let mut push = |params: &mut Vec<ControllableParameter>,
+        let push = |params: &mut Vec<ControllableParameter>,
                         name: String,
                         value: f32,
                         min: f32,
