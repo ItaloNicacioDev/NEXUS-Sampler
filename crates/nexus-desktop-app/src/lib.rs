@@ -992,6 +992,7 @@ impl DesktopApp {
                 );
             });
         } else {
+            let mut clicked_lib_id: Option<String> = None;
             // Grade responsiva de cards de biblioteca
             let available_width = ui.available_width();
             let card_w = 220.0;
@@ -1002,12 +1003,18 @@ impl DesktopApp {
             let cols = (available_width / (card_w + spacing)).floor() as usize;
             let cols = cols.clamp(min_cols, max_cols);
 
+            let is_selected_map: std::collections::HashSet<String> =
+                self.selected_library_id
+                    .as_ref()
+                    .map(|id| std::collections::HashSet::from([id.clone()]))
+                    .unwrap_or_default();
+
             egui::Grid::new("library_card_grid")
                 .num_columns(cols)
                 .spacing([spacing, spacing])
                 .show(ui, |ui| {
                     for (lib_id, lib_name, cover_path, inst_count, formats) in &libraries {
-                        let is_selected = self.selected_library_id.as_ref() == Some(lib_id);
+                        let is_selected = is_selected_map.contains(lib_id);
 
                         // Formato primário (primeiro formato encontrado)
                         let primary_format = formats.first().map(|f| f.as_str()).unwrap_or("");
@@ -1143,12 +1150,11 @@ impl DesktopApp {
                         let card_rect = ui.available_rect_before_wrap();
                         let response = ui.interact(
                             card_rect,
-                            ui.id().with("lib_card"),
+                            ui.id().with(lib_id),
                             egui::Sense::click(),
                         );
                         if response.clicked() {
-                            self.selected_library_id = Some(lib_id.clone());
-                            self.selected_instrument_id = None;
+                            clicked_lib_id = Some(lib_id.clone());
                         }
                         if response.hovered() {
                             ui.ctx().set_cursor_icon(egui::CursorIcon::PointingHand);
@@ -1156,46 +1162,54 @@ impl DesktopApp {
                         ui.end_row();
                     }
                 });
+
+            if let Some(lib_id) = clicked_lib_id {
+                self.selected_library_id = Some(lib_id);
+                self.selected_instrument_id = None;
+            }
         }
 
         // ── Instrumentos da biblioteca selecionada ──
-        if let Some(lib_id) = &self.selected_library_id {
-            ui.add_space(16.0);
-            ui.separator();
+        let Some(lib_id) = self.selected_library_id.clone() else {
+            return;
+        };
+        ui.add_space(16.0);
+        ui.separator();
+        ui.add_space(8.0);
+
+        ui.horizontal(|ui| {
+            if ui.button("◀ Voltar às bibliotecas").clicked() {
+                self.selected_library_id = None;
+                self.selected_instrument_id = None;
+            }
             ui.add_space(8.0);
-
-            ui.horizontal(|ui| {
-                if ui.button("◀ Voltar às bibliotecas").clicked() {
-                    self.selected_library_id = None;
-                    self.selected_instrument_id = None;
-                }
-                ui.add_space(8.0);
-                // Nome da biblioteca selecionada
-                let lib_name = self
-                    .library_manager
-                    .collection
-                    .libraries
-                    .iter()
-                    .find(|l| l.id == *lib_id)
-                    .map(|l| l.name.clone())
-                    .unwrap_or_default();
-                ui.label(
-                    egui::RichText::new(lib_name)
-                        .strong()
-                        .size(16.0)
-                        .color(theme.text_primary),
-                );
-            });
-            ui.add_space(12.0);
-
-            // Lista de instrumentos da biblioteca
-            let lib_instruments: Vec<&crate::ui::library::models::BrowserInstrument> = self
+            // Nome da biblioteca selecionada
+            let lib_name = self
                 .library_manager
                 .collection
-                .instruments
+                .libraries
                 .iter()
-                .filter(|i| i.library_id == *lib_id)
-                .collect();
+                .find(|l| l.id == lib_id)
+                .map(|l| l.name.clone())
+                .unwrap_or_default();
+            ui.label(
+                egui::RichText::new(lib_name)
+                    .strong()
+                    .size(16.0)
+                    .color(theme.text_primary),
+            );
+        });
+        ui.add_space(12.0);
+
+        // Lista de instrumentos da biblioteca
+        let lib_instruments: Vec<crate::ui::library::models::BrowserInstrument> = self
+            .library_manager
+            .collection
+            .instruments
+            .iter()
+            .filter(|i| i.library_id == lib_id)
+            .cloned()
+            .collect();
 
             if lib_instruments.is_empty() {
                 ui.label(
@@ -1211,13 +1225,16 @@ impl DesktopApp {
                 let inst_cols = (avail_w / (inst_card_w + inst_spacing)).floor() as usize;
                 let inst_cols = inst_cols.clamp(2, 8);
 
+                let mut clicked_inst_id: Option<String> = None;
+                let selected_inst_id = self.selected_instrument_id.clone();
+
                 egui::Grid::new("library_instrument_grid")
                     .num_columns(inst_cols)
                     .spacing([inst_spacing, inst_spacing])
                     .show(ui, |ui| {
                         for inst in &lib_instruments {
                             let is_inst_selected =
-                                self.selected_instrument_id.as_ref() == Some(&inst.id);
+                                selected_inst_id.as_ref() == Some(&inst.id);
 
                             egui::Frame::none()
                                 .fill(if is_inst_selected {
@@ -1290,18 +1307,21 @@ impl DesktopApp {
                             let inst_rect = ui.available_rect_before_wrap();
                             let inst_response = ui.interact(
                                 inst_rect,
-                                ui.id().with("lib_inst_card"),
+                                ui.id().with(&inst.id),
                                 egui::Sense::click(),
                             );
                             if inst_response.clicked() {
-                                self.selected_instrument_id = Some(inst.id.clone());
-                                self.load_instrument_by_id(&inst.id);
+                                clicked_inst_id = Some(inst.id.clone());
                             }
                             ui.end_row();
                         }
                     });
+
+                if let Some(inst_id) = clicked_inst_id {
+                    self.load_instrument_by_id(&inst_id);
+                    self.selected_instrument_id = Some(inst_id);
+                }
             }
-        }
 
         // ── Botão "+" adicionar biblioteca (sempre visível no fundo) ──
         ui.add_space(16.0);
