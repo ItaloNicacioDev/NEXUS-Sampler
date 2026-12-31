@@ -138,24 +138,9 @@ mod tests {
             if let Some(parent) = p.parent() {
                 let _ = fs::create_dir_all(parent);
             }
-            // Write a minimal valid PNG (1x1 red pixel) for image tests.
-            let _ = fs::write(p, &[
-                0x89, 0x50, 0x4e, 0x47, 0x0d, 0x0a, 0x1a, 0x0a, // PNG signature
-                0x00, 0x00, 0x00, 0x0d, // IHDR length
-                0x49, 0x48, 0x44, 0x52, // IHDR
-                0x00, 0x00, 0x00, 0x01, // width = 1
-                0x00, 0x00, 0x00, 0x01, // height = 1
-                0x08, 0x02, 0x00, 0x00, 0x00, // bit depth, color type, compression, filter, interlace
-                0x90, 0x77, 0x53, 0xde, // CRC
-                0x00, 0x00, 0x00, 0x0c, // IDAT length
-                0x49, 0x44, 0x41, 0x54, // IDAT
-                0x08, 0x1d, 0x00, 0xff, 0x00, 0x00, 0x00, 0xff, 0x00, // raw data
-                0x00, 0x7f, 0x00, 0x00, 0x7f, // more raw data
-                0x7e, 0x82, 0x14, 0x98, // CRC
-                0x00, 0x00, 0x00, 0x00, // IEND length
-                0x49, 0x45, 0x4e, 0x44, // IEND
-                0xae, 0x42, 0x60, 0x82, // CRC
-            ]);
+            // Write a file large enough to pass the cover suitability check (> 5KB).
+            // Content is arbitrary dummy bytes; real image validation happens at decode time.
+            let _ = fs::write(p, vec![0u8; 6000]);
         }
     }
 
