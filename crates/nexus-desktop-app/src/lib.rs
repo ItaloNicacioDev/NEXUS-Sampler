@@ -678,7 +678,7 @@ impl DesktopApp {
                     .iter_mut()
                     .find(|l| l.id == lib_id)
                 {
-                    lib.cover_path = Some(dest_path);
+                    lib.cover_path = Some(dest_path.clone());
                 }
                 let _ = self.cover_store.save();
                 eprintln!(
