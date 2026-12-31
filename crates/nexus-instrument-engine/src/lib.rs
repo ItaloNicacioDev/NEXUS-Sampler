@@ -22,22 +22,19 @@
 #![warn(missing_docs)]
 
 use arc_swap::ArcSwap;
-use crossbeam_channel::{Receiver, Sender};
+use crossbeam_channel::Sender;
 use nexus_core::{
-    cc, ArticulationDefinition, ArticulationType, CcMapping, CoreError, CoreResult,
-    EnvelopeDefinition, FilterDefinition, InstrumentDefinition, KeyswitchDefinition, MidiMessage,
-    PlaybackParameters, RoundRobinGroup, Sample, SampleMetadata, VelocityLayer, ZoneDefinition,
+    ArticulationDefinition, ArticulationType, CoreError, CoreResult,
+    CcMapping, InstrumentDefinition, KeyswitchDefinition, PlaybackParameters,
+    ZoneDefinition,
 };
-use nexus_eastwest_compat::EastWestCompat;
-use nexus_format_readers::{DecentSamplerReader, SfzReader, UniversalReader};
-use nexus_kontakt_compat::KontaktCompat;
+use nexus_format_readers::UniversalReader;
 use serde::{Deserialize, Serialize};
 use std::collections::HashMap;
 use std::io::Read;
 use std::path::{Path, PathBuf};
-use std::sync::atomic::{AtomicBool, AtomicU64, AtomicUsize, Ordering};
+use std::sync::atomic::{AtomicU64, Ordering};
 use std::sync::{Arc, Mutex, RwLock};
-use std::thread;
 
 // ============================================================================
 // Instrument Load State
