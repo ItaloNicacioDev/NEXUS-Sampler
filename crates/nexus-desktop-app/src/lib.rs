@@ -1747,10 +1747,10 @@ impl DesktopApp {
                     if let Some(path) = cover_path {
                         if let Some(tex) = self.library_cover_cache.get(ui.ctx(), &path) {
                             let cover_size = 120.0;
-                            ui.add(
-                                egui::Image::new(tex)
-                                    .max_size(egui::Vec2::splat(cover_size)),
-                            );
+                            ui.image(egui::load::SizedTexture::new(
+                                tex.id(),
+                                egui::Vec2::splat(cover_size),
+                            ));
                             ui.add_space(16.0);
                         }
                     }
