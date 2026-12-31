@@ -10,12 +10,11 @@
 
 use hound;
 use nexus_core::{
-    ArticulationDefinition, CcMapping, CoreResult, EnvelopeDefinition, FilterDefinition,
-    InstrumentDefinition, KeyswitchDefinition, PlaybackParameters, RoundRobinGroup, Sample,
-    SampleMetadata, VelocityLayer, ZoneDefinition,
+    CoreResult, InstrumentDefinition, KeyswitchDefinition, PlaybackParameters, RoundRobinGroup,
+    Sample, SampleMetadata, ZoneDefinition,
 };
 use std::collections::HashMap;
-use std::io::{Cursor, Read, Seek};
+use std::io::{Cursor, Read};
 use std::path::Path;
 
 use symphonia::core::codecs::audio::AudioDecoderOptions;
