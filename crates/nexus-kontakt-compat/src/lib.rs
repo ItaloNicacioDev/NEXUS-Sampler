@@ -15,7 +15,7 @@
 
 #![warn(missing_docs)]
 
-use nexus_core::{CoreError, CoreResult, InstrumentDefinition};
+use nexus_core::{CoreResult, InstrumentDefinition};
 use std::io::Read;
 use std::path::Path;
 
