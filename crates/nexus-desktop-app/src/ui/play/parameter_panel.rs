@@ -7,8 +7,7 @@
 use crate::ui::play::knob::Knob;
 use crate::ui::theme::Theme;
 use egui::Ui;
-use nexus_core::InstrumentId;
-use nexus_instrument_engine::InstrumentEngine;
+use nexus_instrument_engine::{InstrumentEngine, InstrumentId};
 
 /// A single controllable parameter.
 #[derive(Debug, Clone)]
