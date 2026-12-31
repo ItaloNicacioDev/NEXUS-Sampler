@@ -4,7 +4,6 @@
 //! (`library_covers/<format>/`), tracking cover metadata in a manifest
 //! (`cover_manifest.json`), and persisting manual cover selections.
 
-use crate::ui::library::models::Library;
 use serde::{Deserialize, Serialize};
 use std::collections::HashMap;
 use std::path::{Path, PathBuf};
@@ -196,8 +195,11 @@ impl CoverStore {
 
 /// Try to read image dimensions from a file. Returns (width, height) or None.
 fn image_dimensions(path: &Path) -> (Option<u32>, Option<u32>) {
-    match image::ImageReader::open(path).and_then(|r| r.into_dimensions()) {
-        Ok((w, h, _)) => (Some(w), Some(h)),
+    match image::open(path) {
+        Ok(img) => {
+            let rgba = img.to_rgba8();
+            (Some(rgba.width()), Some(rgba.height()))
+        }
         Err(_) => (None, None),
     }
 }
