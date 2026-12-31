@@ -15,6 +15,7 @@ use crossbeam_channel::Sender;
 use egui::Context;
 use nexus_audio_engine::AudioEngine;
 use nexus_core::MidiMessage;
+use nexus_instrument_engine::InstrumentId;
 use nexus_midi_engine::MidiEngine;
 use nexus_sample_engine::{AudioCommand, MemoryBudget, SampleEngine};
 use nexus_settings::Settings;
@@ -35,6 +36,7 @@ use crate::ui::play::{
     sound_panel::SoundPanel,
 };
 use crate::ui::services::{
+    cover_find::find_best_cover,
     instrument_loader::InstrumentLoaderService,
     library_manager::LibraryManager,
     library_scan::{LibraryScanService, ScanMessage},
@@ -72,6 +74,8 @@ pub struct DesktopApp {
 
     selected_instrument_id: Option<String>,
     selected_library_id: Option<String>,
+    /// ID (engine) do instrumento atualmente carregado no Play Mode.
+    loaded_instrument_id: Option<InstrumentId>,
 
     instrument_view: InstrumentView,
     articulation_view: ArticulationView,
@@ -160,6 +164,7 @@ impl DesktopApp {
 
             selected_instrument_id: None,
             selected_library_id: None,
+            loaded_instrument_id: None,
 
             instrument_view: InstrumentView::new(),
             articulation_view: ArticulationView::new(),
@@ -180,6 +185,7 @@ impl DesktopApp {
             gear_rect: None,
 
             filter_states: std::collections::HashMap::from([
+                ("Todos".to_string(), true),
                 ("WAV / AIFF / FLAC / OPUS".to_string(), false),
                 ("SFZ".to_string(), false),
                 ("Kontakt (NKI/NKM/NCW/NICNT)".to_string(), false),
@@ -333,9 +339,10 @@ impl DesktopApp {
             let path = inst.file_path.clone();
             self.selected_instrument_id = Some(id.to_string());
             self.loaded_instrument = Some(id.to_string());
-            if let Some(p) = path.to_str() {
-                let _ = self.load_instrument(p);
-            }
+            // Carregamento real via loader assíncrono (todos os formatos),
+            // nunca apenas WAV. A transição para o Play Mode acontece em
+            // poll_loader quando o carregamento completa.
+            self.load_instrument_async(path);
         }
     }
 
@@ -435,6 +442,9 @@ impl DesktopApp {
                 if let Some(def) = self.loader.engine().get_instrument(*id) {
                     self.instrument_view.set_instrument((*def).clone());
                     self.loaded_instrument = Some(def.name.clone());
+                    self.loaded_instrument_id = Some(*id);
+                    // Entra automaticamente no Play Mode quando o instrumento carrega.
+                    self.navigation.active_tab = AppTab::Play;
                     let zones: Vec<nexus_instrument_engine::MappedZone> = def
                         .zones
                         .iter()
@@ -513,6 +523,20 @@ impl DesktopApp {
             .fold(0u64, |acc, b| acc.wrapping_add(b as u64) * 31)
     }
 
+    /// Formato atualmente selecionado nos cards de filtro.
+    ///
+    /// Retorna `None` quando "Todos" (ou nenhum) está ativo, ou seja, sem
+    /// filtro de formato — todos os resultados são mostrados. Nunca hardcoda
+    /// SFZ: o estado inicial é "Todos".
+    pub fn selected_format(&self) -> Option<&str> {
+        for (label, active) in &self.filter_states {
+            if *active && label != "Todos" {
+                return Some(label.as_str());
+            }
+        }
+        None
+    }
+
     fn copy_cover_to_storage(
         &mut self,
         lib_id: &str,
@@ -580,6 +604,93 @@ impl DesktopApp {
             }
             Err(e) => {
                 eprintln!("Falha ao copiar capa para armazenamento permanente: {}", e);
+            }
+        }
+    }
+
+    /// Subpasta de capas (`kontakt`/`eastwest`/`decent_sampler`/`sfz`/`audio`)
+    /// a ser usada para o armazenamento gerenciado de uma biblioteca.
+    fn library_cover_format_hint(&self, lib_id: &str) -> String {
+        self.library_manager
+            .collection
+            .libraries
+            .iter()
+            .find(|l| l.id == lib_id)
+            .and_then(|l| {
+                l.instrument_ids.iter().find_map(|inst_id| {
+                    self.library_manager
+                        .collection
+                        .instruments
+                        .iter()
+                        .find(|i| i.id == *inst_id)
+                })
+            })
+            .and_then(|inst| {
+                inst.file_path
+                    .extension()
+                    .and_then(|e| e.to_str())
+                    .map(|e| e.to_lowercase())
+            })
+            .map(|ext| match ext.as_str() {
+                "nki" | "nkm" | "nkx" | "nkc" | "nicnt" => "kontakt".to_string(),
+                "ewi" => "eastwest".to_string(),
+                "dspreset" | "dslibrary" => "decent_sampler".to_string(),
+                "sfz" => "sfz".to_string(),
+                _ => "audio".to_string(),
+            })
+            .unwrap_or_else(|| "audio".to_string())
+    }
+
+    /// Descobre a capa de uma pasta de biblioteca, copia-a para o
+    /// armazenamento gerenciado (`cover_store`) e aponta
+    /// `Library.cover_path` para a cópia gerenciada.
+    ///
+    /// Assim a capa persiste entre reinicializações mesmo que o arquivo
+    /// original seja movido, e o manifesto de capas fica atualizado.
+    fn register_cover_for_dir(&mut self, dir: &std::path::Path) {
+        let lib_id = format!(
+            "lib_{}",
+            crate::ui::services::library_manager::hash_str(&dir.to_string_lossy().to_string())
+        );
+        if self.cover_store.stored_cover_path(&lib_id).is_some() {
+            return; // Capa já gerenciada.
+        }
+        let Some(cover_path) = find_best_cover(dir) else {
+            return;
+        };
+
+        let format_hint = self.library_cover_format_hint(&lib_id);
+        let lib_name = dir
+            .file_name()
+            .and_then(|n| n.to_str())
+            .unwrap_or("Biblioteca")
+            .to_string();
+
+        match self
+            .cover_store
+            .register_cover(&lib_id, &cover_path, &format_hint, false)
+        {
+            Ok(Some(dest_path)) => {
+                if let Some(lib) = self
+                    .library_manager
+                    .collection
+                    .libraries
+                    .iter_mut()
+                    .find(|l| l.id == lib_id)
+                {
+                    lib.cover_path = Some(dest_path);
+                }
+                let _ = self.cover_store.save();
+                eprintln!(
+                    "Capa registrada para {}: {:?} -> {:?}",
+                    lib_name, cover_path, dest_path
+                );
+            }
+            Ok(None) => {
+                eprintln!("Falha ao copiar capa para {:?}", cover_path);
+            }
+            Err(e) => {
+                eprintln!("Falha ao registrar capa para {:?}: {}", cover_path, e);
             }
         }
     }
@@ -702,7 +813,7 @@ impl DesktopApp {
                 let lib_name = lib_in_dir.map(|l| l.name.clone());
                 let has_cover = lib_id
                     .as_ref()
-                    .map(|id| self.cover_downloader.has_cover(id))
+                    .map(|id| self.cover_store.stored_cover_path(id).is_some())
                     .unwrap_or(false);
 
                 ui.horizontal(|ui| {
@@ -735,17 +846,42 @@ impl DesktopApp {
                                 .add_filter("Imagem", &["jpg", "jpeg", "png", "webp"])
                                 .pick_file()
                             {
-                                self.copy_cover_to_storage(
-                                    lib_id.as_deref().unwrap_or(""),
-                                    &lib_name,
-                                    &path,
-                                );
+                                let id = lib_id.as_deref().unwrap_or("");
+                                let format_hint = self.library_cover_format_hint(id);
+                                if let Ok(Some(dest)) =
+                                    self.cover_store.register_cover(id, &path, &format_hint, true)
+                                {
+                                    if let Some(lib) = self
+                                        .library_manager
+                                        .collection
+                                        .libraries
+                                        .iter_mut()
+                                        .find(|l| l.id == id)
+                                    {
+                                        lib.cover_path = Some(dest);
+                                    }
+                                    let _ = self.cover_store.save();
+                                    let _ = self.save_library_state();
+                                }
                             }
                         }
 
                         ui.add_space(8.0);
-                        if ui.button("Remover capa").clicked() {
-                            let _ = self.cover_downloader.remove_cover(lib_id.as_deref().unwrap_or(""));
+                        if let Some(id) = lib_id.as_deref() {
+                            if ui.button("Remover capa").clicked() {
+                                let _ = self.cover_store.remove_cover(id);
+                                if let Some(lib) = self
+                                    .library_manager
+                                    .collection
+                                    .libraries
+                                    .iter_mut()
+                                    .find(|l| l.id == id)
+                                {
+                                    lib.cover_path = None;
+                                }
+                                let _ = self.cover_store.save();
+                                let _ = self.save_library_state();
+                            }
                         }
                     });
                     ui.add_space(4.0);
@@ -760,8 +896,10 @@ impl DesktopApp {
         if ui.button("Adicionar pasta…").clicked() {
             if let Some(dir) = rfd::FileDialog::new().pick_folder() {
                 self.start_library_scan(dir.clone());
-                self.library_manager.add_library_dir(dir);
+                self.library_manager.add_library_dir(dir.clone());
+                self.register_cover_for_dir(&dir);
                 let _ = self.save_library_state();
+                let _ = self.cover_store.save();
             }
         }
 
@@ -937,6 +1075,7 @@ impl DesktopApp {
             let spacing = 10.0;
 
             let filters: Vec<(&str, &str)> = vec![
+                ("Todos", "Mostra bibliotecas de todos os formatos"),
                 ("WAV / AIFF / FLAC / OPUS", "Bibliotecas de samples em áudio"),
                 ("SFZ", "Ecossistema SFZ gratuito e aberto"),
                 ("Kontakt (NKI/NKM/NCW/NICNT)", "Instruments Kontakt Native Instruments"),
@@ -1050,10 +1189,17 @@ impl DesktopApp {
                     egui::Sense::click(),
                 );
                 if response.clicked() {
-                    // Alternar seleção: desmarcar todos, marcar apenas este
+                    // Alternar seleção: desmarcar todos, marcar apenas este.
+                    // "Todos" desativa qualquer filtro de formato.
                     for (k, v) in self.filter_states.iter_mut() {
                         *v = k == &label_str;
                     }
+                    self.search_filter.filter_format =
+                        if label_str == "Todos" {
+                            String::new()
+                        } else {
+                            label_str.clone()
+                        };
                 }
                 if response.hovered() {
                     ui.ctx().set_cursor_icon(egui::CursorIcon::PointingHand);
@@ -1125,14 +1271,33 @@ impl DesktopApp {
                     .color(self.theme.text_primary),
             );
 
+            let selected_format = self.selected_format();
             let instruments: Vec<crate::ui::library::models::BrowserInstrument> = self
                 .library_manager
                 .collection
                 .instruments
                 .iter()
+                .filter(|inst| {
+                    let Some(fmt) = selected_format else { return true };
+                    inst.format == fmt || inst.format.contains(fmt)
+                })
                 .cloned()
                 .collect();
+            // Capa de cada instrumento = capa da sua biblioteca pai (antes de
+            // mover `instruments` para o grid).
+            let mut covers: std::collections::HashMap<String, Option<std::path::PathBuf>> =
+                std::collections::HashMap::new();
+            for inst in &instruments {
+                let lib = self
+                    .library_manager
+                    .collection
+                    .libraries
+                    .iter()
+                    .find(|l| l.id == inst.library_id);
+                covers.insert(inst.id.clone(), lib.and_then(|l| l.cover_path.clone()));
+            }
             self.library_grid.set_instruments(instruments);
+            self.library_grid.set_covers(covers);
             if let Some(id) = self.library_grid.show(ui, &self.theme) {
                 if let Some(inst) = self
                     .library_manager
@@ -1235,8 +1400,7 @@ impl DesktopApp {
                         );
                         ui.add_space(4.0);
 
-                        if let Some(id) = self.loader.engine().list_instruments().first().copied()
-                        {
+                        if let Some(id) = self.loaded_instrument_id {
                             self.articulation_view
                                 .show(ui, &self.theme, &self.loader.engine(), id);
                         } else {
@@ -1267,26 +1431,28 @@ impl DesktopApp {
         ui.set_min_height(96.0);
         ui.set_max_height(96.0);
 
-        let first_id = self.loader.engine().list_instruments().first().copied();
-        if let Some(id) = first_id {
-            let clicked_notes = self
-                .midi_keyboard
-                .show(ui, &self.theme, &self.loader.engine(), id);
-            for (note, pressed) in clicked_notes {
-                if pressed {
-                    self.midi_note_on(note, 100, 0);
-                } else {
-                    self.midi_note_off(note, 0);
-                }
+        let id = match self.loaded_instrument_id {
+            Some(id) => id,
+            None => {
+                ui.vertical_centered(|ui| {
+                    ui.add_space(20.0);
+                    ui.label(
+                        egui::RichText::new("Carregue um instrumento para tocar")
+                            .color(self.theme.text_secondary),
+                    );
+                });
+                return;
             }
-        } else {
-            ui.vertical_centered(|ui| {
-                ui.add_space(20.0);
-                ui.label(
-                    egui::RichText::new("Carregue um instrumento para tocar")
-                        .color(self.theme.text_secondary),
-                );
-            });
+        };
+        let clicked_notes = self
+            .midi_keyboard
+            .show(ui, &self.theme, &self.loader.engine(), id);
+        for (note, pressed) in clicked_notes {
+            if pressed {
+                self.midi_note_on(note, 100, 0);
+            } else {
+                self.midi_note_off(note, 0);
+            }
         }
     }
 
@@ -1344,6 +1510,7 @@ impl DesktopApp {
             return;
         }
 
+        let selected_format = self.selected_format();
         let playable: Vec<(String, String, String, bool)> = self
             .library_manager
             .collection
@@ -1355,7 +1522,10 @@ impl DesktopApp {
                     "WAV" | "AIFF" | "AIF" | "FLAC" | "SFZ" | "DSPRESET" |
                     "NKI" | "NKM" | "NKC" | "NKX" | "NCW" | "NICNT" |
                     "EWI" | "OPUS"
-                )
+                ) && {
+                    let Some(fmt) = selected_format else { return true };
+                    i.format == fmt || i.format.contains(fmt)
+                }
             })
             .map(|i| {
                 (
@@ -1480,13 +1650,16 @@ impl DesktopApp {
             if ui.button("+ Adicionar biblioteca").clicked() {
                 if let Some(dir) = rfd::FileDialog::new().pick_folder() {
                     self.start_library_scan(dir.clone());
-                    self.library_manager.add_library_dir(dir);
+                    self.library_manager.add_library_dir(dir.clone());
+                    self.register_cover_for_dir(&dir);
                     let _ = self.save_library_state();
+                    let _ = self.cover_store.save();
                 }
             }
         });
         ui.add_space(12.0);
 
+        let selected_format = self.selected_format();
         let libraries: Vec<(String, String, Option<PathBuf>, usize, Vec<String>)> = self
             .library_manager
             .collection
@@ -1497,6 +1670,28 @@ impl DesktopApp {
                     && !lib.name.to_lowercase().contains(&self.search_filter.query.to_lowercase())
                 {
                     return false;
+                }
+                // Filtro de formato: mostra a biblioteca se tiver ao menos um
+                // instrumento no formato selecionado (sem filtro = todas).
+                if let Some(fmt) = &selected_format {
+                    let mut has_format = false;
+                    for inst_id in &lib.instrument_ids {
+                        if let Some(inst) = self
+                            .library_manager
+                            .collection
+                            .instruments
+                            .iter()
+                            .find(|i| i.id == *inst_id)
+                        {
+                            if inst.format == *fmt || inst.format.contains(fmt) {
+                                has_format = true;
+                                break;
+                            }
+                        }
+                    }
+                    if !has_format {
+                        return false;
+                    }
                 }
                 true
             })
@@ -1831,6 +2026,7 @@ impl DesktopApp {
                 ui.text_edit_singleline(&mut self.search_filter.query);
                 ui.add_space(8.0);
                 }
+        let selected_format = self.selected_format();
         let lib_instruments: Vec<crate::ui::library::models::BrowserInstrument> = self
             .library_manager
             .collection
@@ -1845,6 +2041,10 @@ impl DesktopApp {
                         .to_lowercase()
                         .contains(&self.search_filter.query.to_lowercase())
                 }
+            })
+            .filter(|inst| {
+                let Some(fmt) = selected_format else { return true };
+                inst.format == fmt || inst.format.contains(fmt)
             })
             .cloned()
             .collect();
