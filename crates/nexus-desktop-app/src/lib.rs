@@ -997,7 +997,8 @@ impl DesktopApp {
         }
 
         let assets_dir = std::path::Path::new(env!("CARGO_MANIFEST_DIR"))
-            .parent()
+            .parent() // crates/nexus-desktop-app -> crates
+            .and_then(|p| p.parent()) // crates -> raiz do workspace (NEXUS Sampler)
             .unwrap()
             .join("assets")
             .join("format_covers");
