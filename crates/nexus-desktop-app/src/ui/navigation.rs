@@ -1,7 +1,7 @@
 //! Navigation shell: two-tab system (PLAY / BIBLIOTECA) with state preservation.
 
 use crate::ui::theme::Theme;
-use egui::{Frame, Response, Ui};
+use egui::{Frame, Ui};
 
 /// The two main application tabs.
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Default)]
