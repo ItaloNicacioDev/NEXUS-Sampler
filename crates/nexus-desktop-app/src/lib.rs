@@ -99,9 +99,9 @@ impl DesktopApp {
         let persistence = PersistenceManager::new(config_dir.clone());
 
         // Load saved state if available
-        let _app_state = persistence.load().unwrap_or_default();
+        let app_state = persistence.load().unwrap_or_default();
 
-        Self {
+        let mut app = Self {
             audio_engine: AudioEngine::default(),
             settings: Settings::default(),
             is_audio_running: false,
@@ -138,7 +138,15 @@ impl DesktopApp {
             search_filter: crate::ui::library::search_filter::SearchFilter::new(),
             favorites_recents: crate::ui::library::favorites::FavoritesRecents::new(),
             manage_dialog: crate::ui::library::manage_dialog::ManageDialog::new(),
+        };
+
+        // Restore persisted libraries (folders + scanned instruments)
+        for dir in &app_state.library_dirs {
+            app.library_manager.add_library_dir(dir.clone());
         }
+        app.library_manager.collection = app_state.library_collection;
+
+        app
     }
 
     /// Initialize audio output with CPAL.
