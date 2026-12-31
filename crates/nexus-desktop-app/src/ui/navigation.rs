@@ -40,7 +40,7 @@ impl Navigation {
     }
 
     /// Render the tab bar (centered in the top header) and return whether the
-    /// active tab changed. Active tab is highlighted in accent color.
+    /// active tab changed. Active tab gets an accent underline.
     pub fn show_tab_bar(&mut self, ui: &mut Ui, theme: &Theme) -> bool {
         let mut changed = false;
 
@@ -59,6 +59,7 @@ impl Navigation {
                         egui::Label::new(
                             egui::RichText::new(tab.label())
                                 .strong()
+                                .size(15.0)
                                 .color(text_color),
                         )
                         .sense(egui::Sense::click()),
@@ -69,9 +70,21 @@ impl Navigation {
                     self.active_tab = tab;
                     changed = true;
                 }
-            }
 
-            ui.add_space(8.0);
+                // Active underline
+                if is_active {
+                    let tab_rect = response.rect;
+                    ui.painter().line_segment(
+                        [
+                            egui::pos2(tab_rect.left(), tab_rect.bottom() - 2.0),
+                            egui::pos2(tab_rect.right(), tab_rect.bottom() - 2.0),
+                        ],
+                        egui::Stroke::new(2.0_f32, theme.accent),
+                    );
+                }
+
+                ui.add_space(16.0);
+            }
         });
 
         changed
