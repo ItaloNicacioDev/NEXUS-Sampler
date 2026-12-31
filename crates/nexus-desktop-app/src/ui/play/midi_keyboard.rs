@@ -150,7 +150,7 @@ impl MidiKeyboard {
                 };
                 ui.painter().rect_filled(rect, 2.0, color);
                 ui.painter()
-                    .rect_stroke(rect, 2.0, egui::Stroke::new(1.0, theme.border));
+                    .rect_stroke(rect, 2.0, egui::Stroke::new(1.0_f32, theme.border));
 
                 // Note number label (small, at bottom)
                 ui.painter().text(
@@ -187,7 +187,7 @@ impl MidiKeyboard {
             .show(ui, |ui| {
                 ui.add_space(-scaled_h); // Move up to overlay white keys
                 let mut x_offset = 0.0;
-                let mut white_index = 0;
+                let mut _white_index = 0;
                 for key in &self.keys {
                     if key.is_black_key {
                         // Position black key between white keys
@@ -205,7 +205,7 @@ impl MidiKeyboard {
                         };
                         ui.painter().rect_filled(rect, 2.0, color);
                         ui.painter()
-                            .rect_stroke(rect, 2.0, egui::Stroke::new(1.0, theme.border));
+                            .rect_stroke(rect, 2.0, egui::Stroke::new(1.0_f32, theme.border));
 
                         if response.clicked() {
                             clicked_notes.push((key.note, true));
