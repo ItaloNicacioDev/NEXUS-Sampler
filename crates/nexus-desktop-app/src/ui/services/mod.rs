@@ -3,6 +3,7 @@
 pub mod cover_downloader;
 pub mod cover_find;
 pub mod cover_manifest;
+pub mod cover_store;
 pub mod instrument_loader;
 pub mod library_manager;
 pub mod library_scan;
