@@ -386,8 +386,14 @@ impl PluginInstance {
         let right_gain = pan_rad.sin() * vol;
 
         // Mixa mono para sa�da est�reo
+        for i in 0..len {
+            let sample = self.left_buffer[i];
+            left[i] = sample * left_gain;
+            right[i] = sample * right_gain;
+        }
+    }
 
-/// Process audio into multiple output buses (lock-free, no allocations).
+    pub fn process_multi_output(&mut self, buffers: &mut [&mut [Sample]], num_channels: u32) {
 /// Each bus receives the same mono mix with independent gain/mute/solo.
 pub fn process_multi_output(&mut self, buffers: &mut [&mut [Sample]], num_channels: u32) {
     let len = buffers.iter().map(|b| b.len()).min().unwrap_or(0).min(self.left_buffer.len());
