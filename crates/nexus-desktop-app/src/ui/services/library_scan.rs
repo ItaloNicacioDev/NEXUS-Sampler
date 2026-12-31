@@ -4,8 +4,8 @@
 //! service scans it on a background thread (never blocking the UI or audio
 //! threads), reporting progress and results through a channel.
 
+use crate::ui::services::cover_find::find_best_cover;
 use crate::ui::services::library_manager::SUPPORTED_EXTENSIONS;
-use crate::ui::shared::cover::find_cover_in_dir;
 use crossbeam_channel::{Receiver, Sender};
 use std::path::{Path, PathBuf};
 use std::thread;
@@ -73,7 +73,7 @@ impl LibraryScanService {
             let mut found = 0usize;
             walk_dir(&dir, &tx, &mut found, &mut paths);
 
-            let cover = find_cover_in_dir(&dir);
+            let cover = find_best_cover(&dir);
             let _ = tx.send(ScanMessage::Completed {
                 dir,
                 instrument_paths: paths,
