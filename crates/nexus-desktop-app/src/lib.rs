@@ -101,6 +101,9 @@ pub struct DesktopApp {
     /// Texturas de cards de formato de áudio (carregadas sob demanda).
     format_textures: std::collections::HashMap<String, egui::TextureHandle>,
     format_textures_loaded: bool,
+
+    /// Armazenamento persistente de capas (cópia gerenciada + manifesto).
+    cover_store: crate::ui::services::cover_store::CoverStore,
 }
 
 /// Settings window tabs.
@@ -192,7 +195,15 @@ impl DesktopApp {
 
             format_textures: std::collections::HashMap::new(),
             format_textures_loaded: false,
+
+            cover_store: crate::ui::services::cover_store::CoverStore::new(
+                config_dir.clone(),
+            ),
         };
+
+        // Ensure cover storage directories exist and load manifest.
+        app.cover_store.ensure_dirs().ok();
+        app.cover_store.load().ok();
 
         for dir in &app_state.library_dirs {
             app.library_manager.add_library_dir(dir.clone());
@@ -1711,50 +1722,141 @@ impl DesktopApp {
             ui.separator();
             ui.add_space(8.0);
 
-            ui.horizontal(|ui| {
-                if ui.button("◀ Voltar às bibliotecas").clicked() {
-                    self.selected_library_id = None;
-                    self.selected_instrument_id = None;
-                }
+            // Find library data
+            let lib_data = self
+                .library_manager
+                .collection
+                .libraries
+                .iter()
+                .find(|l| l.id == lib_id.as_str())
+                .cloned();
+
+            if let Some(lib) = &lib_data {
+                // Header: back button + large cover + info
+                ui.horizontal(|ui| {
+                    if ui.button("◀ Voltar às bibliotecas").clicked() {
+                        self.selected_library_id = None;
+                        self.selected_instrument_id = None;
+                    }
+                    ui.add_space(16.0);
+
+                    // Large cover art on the left
+                    let cover_path = lib.cover_path.as_ref().or_else(|| {
+                        self.cover_store
+                            .stored_cover_path(&lib.id)
+                    });
+                    if let Some(path) = cover_path {
+                        if let Some(tex) = self.library_cover_cache.get(ui.ctx(), path) {
+                            let cover_size = 120.0;
+                            ui.image(
+                                tex.id(),
+                                egui::Vec2::splat(cover_size),
+                                egui::Rect::from_min_max(
+                                    egui::pos2(0.0, 0.0),
+                                    egui::pos2(1.0, 1.0),
+                                ),
+                            );
+                            ui.add_space(16.0);
+                        }
+                    }
+
+                    // Library info on the right
+                    ui.vertical(|ui| {
+                        ui.label(
+                            egui::RichText::new(&lib.name)
+                                .strong()
+                                .size(24.0)
+                                .color(theme.text_primary),
+                        );
+                        ui.add_space(4.0);
+
+                        // Manufacturer / creator
+                        let creator_name = self
+                            .library_manager
+                            .collection
+                            .creators
+                            .iter()
+                            .find(|c| c.id == lib.creator_id)
+                            .map(|c| c.name.as_str())
+                            .unwrap_or("Desconhecido");
+                        ui.label(
+                            egui::RichText::new(format!("Fabricante: {}", creator_name))
+                                .size(13.0)
+                                .color(theme.text_secondary),
+                        );
+                        ui.add_space(2.0);
+
+                        // Format
+                        let formats: Vec<String> = lib
+                            .instrument_ids
+                            .iter()
+                            .filter_map(|inst_id| {
+                                self.library_manager
+                                    .collection
+                                    .instruments
+                                    .iter()
+                                    .find(|i| i.id == *inst_id)
+                                    .map(|i| i.format.clone())
+                            })
+                            .collect();
+                        let primary_format = formats.first().map(|f| f.as_str()).unwrap_or("");
+                        if !primary_format.is_empty() {
+                            ui.label(
+                                egui::RichText::new(format!("Formato: {}", primary_format))
+                                    .size(13.0)
+                                    .color(theme.text_secondary),
+                            );
+                            ui.add_space(2.0);
+                        }
+
+                        // Instrument count
+                        ui.label(
+                            egui::RichText::new(format!(
+                                "{} instrumentos",
+                                lib.instrument_ids.len()
+                            ))
+                            .size(13.0)
+                            .color(theme.text_secondary),
+                        );
+                    });
+                });
+
+                ui.add_space(16.0);
+                ui.separator();
                 ui.add_space(8.0);
-                let lib_name = self
-                    .library_manager
-                    .collection
-                    .libraries
-                    .iter()
-                    .find(|l| l.id == lib_id.as_str())
-                    .map(|l| l.name.clone())
-                    .unwrap_or_default();
+
+                // Internal search for instruments
                 ui.label(
-                    egui::RichText::new(lib_name)
+                    egui::RichText::new("Buscar instrumentos")
                         .strong()
-                        .size(16.0)
-                        .color(theme.text_primary),
+                        .size(13.0)
+                        .color(theme.text_secondary),
                 );
-            });
-            ui.add_space(12.0);
-
-        let lib_instrument_ids: Vec<String> = self
-            .library_manager
-            .collection
-            .instruments
-            .iter()
-            .filter(|i| i.library_id == lib_id.as_str())
-            .map(|i| i.id.clone())
-            .collect();
-
+                ui.add_space(4.0);
+                ui.text_edit_singleline(&mut self.search_filter.query);
+                ui.add_space(8.0);
+                });
         let lib_instruments: Vec<crate::ui::library::models::BrowserInstrument> = self
             .library_manager
             .collection
             .instruments
             .iter()
             .filter(|i| i.library_id == lib_id.as_str())
+            .filter(|inst| {
+                if self.search_filter.query.is_empty() {
+                    true
+                } else {
+                    inst.name
+                        .to_lowercase()
+                        .contains(&self.search_filter.query.to_lowercase())
+                }
+            })
             .cloned()
             .collect();
 
         if lib_instruments.is_empty() {
             ui.label(
-                egui::RichText::new("Nenhum instrumento nesta biblioteca")
+                egui::RichText::new("Nenhum instrumento encontrado")
                     .color(theme.text_secondary),
             );
         } else {
@@ -1891,11 +1993,47 @@ impl eframe::App for DesktopApp {
                     instrument_paths,
                     cover,
                 } => {
+                    // Determine format hint from instruments for cover storage subdirectory.
+                    let format_hint = instrument_paths
+                        .iter()
+                        .find_map(|p| {
+                            p.extension()
+                                .and_then(|e| e.to_str())
+                                .map(|e| e.to_lowercase())
+                        })
+                        .map(|ext| match ext.as_str() {
+                            "nki" | "nkm" | "nkx" | "nkc" | "nicnt" => "kontakt",
+                            "ewi" => "eastwest",
+                            "dspreset" | "dslibrary" => "decent_sampler",
+                            "sfz" => "sfz",
+                            _ => "audio",
+                        })
+                        .unwrap_or("audio");
+
+                    // Copy cover to managed directory and register in manifest.
+                    let managed_cover = if let Some(cover_path) = &cover {
+                        let lib_name = dir
+                            .file_name()
+                            .and_then(|n| n.to_str())
+                            .unwrap_or("Biblioteca")
+                            .to_string();
+                        let lib_id = format!("lib_{}", crate::ui::services::library_manager::hash_str(&dir.to_string_lossy().to_string()));
+                        self.cover_store
+                            .register_cover(&lib_id, cover_path, &format_hint, false)
+                            .ok()
+                            .flatten()
+                    } else {
+                        None
+                    };
+
+                    let effective_cover = managed_cover.as_ref().or(cover.as_ref());
+
                     let added = self
                         .library_manager
-                        .register_library(&dir, cover.clone(), instrument_paths);
+                        .register_library(&dir, effective_cover.cloned(), instrument_paths);
                     if added > 0 {
                         let _ = self.save_library_state();
+                        let _ = self.cover_store.save();
                         let name = dir
                             .file_name()
                             .and_then(|n| n.to_str())
@@ -2086,3 +2224,5 @@ impl eframe::App for DesktopApp {
         ctx.request_repaint_after(std::time::Duration::from_millis(30));
     }
 }
+
+
