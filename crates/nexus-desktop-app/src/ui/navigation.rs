@@ -12,11 +12,11 @@ pub enum AppTab {
 }
 
 impl AppTab {
-    /// Label displayed in the tab bar.
+    /// Icon + label displayed in the tab bar.
     pub fn label(self) -> &'static str {
         match self {
-            AppTab::Play => "PLAY",
-            AppTab::Biblioteca => "BIBLIOTECA",
+            AppTab::Play => "\u{25B6} Play",
+            AppTab::Biblioteca => "\u{1F4DA} Biblioteca",
         }
     }
 }
@@ -39,27 +39,40 @@ impl Navigation {
         Self::default()
     }
 
-    /// Render the tab bar and return whether the active tab changed.
+    /// Render the tab bar (centered in the top header) and return whether the
+    /// active tab changed. Active tab is highlighted in accent color.
     pub fn show_tab_bar(&mut self, ui: &mut Ui, theme: &Theme) -> bool {
         let mut changed = false;
-        let available_width = ui.available_width() / 2.0;
 
-        for tab in [AppTab::Play, AppTab::Biblioteca] {
-            let is_active = self.active_tab == tab;
-            let response = ui
-                .add_sized(
-                    [available_width, 32.0],
-                    egui::SelectableLabel::new(is_active, tab.label()),
-                )
-                .on_hover_text(format!("Switch to {} tab", tab.label()));
+        ui.horizontal(|ui| {
+            ui.add_space(8.0);
 
-            if response.clicked() {
-                if self.active_tab != tab {
+            for tab in [AppTab::Play, AppTab::Biblioteca] {
+                let is_active = self.active_tab == tab;
+                let text_color = if is_active {
+                    theme.accent
+                } else {
+                    theme.text_secondary
+                };
+                let response = ui
+                    .add(
+                        egui::Label::new(
+                            egui::RichText::new(tab.label())
+                                .strong()
+                                .color(text_color),
+                        )
+                        .sense(egui::Sense::click()),
+                    )
+                    .on_hover_text(format!("Switch to {} tab", tab.label()));
+
+                if response.clicked() && self.active_tab != tab {
                     self.active_tab = tab;
                     changed = true;
                 }
             }
-        }
+
+            ui.add_space(8.0);
+        });
 
         changed
     }
