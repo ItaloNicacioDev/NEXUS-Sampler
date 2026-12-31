@@ -97,6 +97,10 @@ pub struct DesktopApp {
     library_cover_cache: crate::ui::shared::cover::CoverCache,
 
     cover_downloader: crate::ui::services::cover_downloader::CoverDownloader,
+
+    /// Texturas de cards de formato de áudio (carregadas sob demanda).
+    format_textures: std::collections::HashMap<String, egui::TextureHandle>,
+    format_textures_loaded: bool,
 }
 
 /// Settings window tabs.
@@ -185,6 +189,9 @@ impl DesktopApp {
             cover_downloader: crate::ui::services::cover_downloader::CoverDownloader::new(
                 &config_dir,
             ),
+
+            format_textures: std::collections::HashMap::new(),
+            format_textures_loaded: false,
         };
 
         for dir in &app_state.library_dirs {
