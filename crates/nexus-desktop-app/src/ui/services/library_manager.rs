@@ -6,6 +6,7 @@
 use crate::ui::library::models::{
     BrowserInstrument, Category, Creator, Library, LibraryCollection,
 };
+use crate::ui::services::cover_find::find_best_cover;
 use nexus_instrument_engine::FormatDetector;
 use std::path::PathBuf;
 
@@ -47,7 +48,7 @@ impl LibraryManager {
         }
         let mut paths = Vec::new();
         Self::collect_supported_files(&dir, &mut paths);
-        let cover = crate::ui::shared::cover::find_cover_in_dir(&dir);
+        let cover = find_best_cover(&dir);
         self.register_library(&dir, cover, paths);
     }
 
