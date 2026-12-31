@@ -1741,20 +1741,15 @@ impl DesktopApp {
                     ui.add_space(16.0);
 
                     // Large cover art on the left
-                    let cover_path = lib.cover_path.as_ref().or_else(|| {
-                        self.cover_store
-                            .stored_cover_path(&lib.id)
+                    let cover_path = lib.cover_path.clone().or_else(|| {
+                        self.cover_store.stored_cover_path(&lib.id)
                     });
                     if let Some(path) = cover_path {
-                        if let Some(tex) = self.library_cover_cache.get(ui.ctx(), path) {
+                        if let Some(tex) = self.library_cover_cache.get(ui.ctx(), &path) {
                             let cover_size = 120.0;
-                            ui.image(
-                                tex.id(),
-                                egui::Vec2::splat(cover_size),
-                                egui::Rect::from_min_max(
-                                    egui::pos2(0.0, 0.0),
-                                    egui::pos2(1.0, 1.0),
-                                ),
+                            ui.add(
+                                egui::Image::new(tex)
+                                    .max_size(egui::Vec2::splat(cover_size)),
                             );
                             ui.add_space(16.0);
                         }
