@@ -186,7 +186,7 @@ mod tests {
 
     #[test]
     fn nki_format_detected() {
-        let kc = KontaktCompat::new();
+        let _kc = KontaktCompat::new();
         assert!(KontaktCompat::is_kontakt_format("test.nki"));
         assert!(KontaktCompat::is_kontakt_format("test.NKI"));
         assert!(!KontaktCompat::is_kontakt_format("test.wav"));
@@ -194,37 +194,37 @@ mod tests {
 
     #[test]
     fn nkm_format_detected() {
-        let kc = KontaktCompat::new();
+        let _kc = KontaktCompat::new();
         assert!(KontaktCompat::is_kontakt_format("test.nkm"));
     }
 
     #[test]
     fn nkx_format_detected() {
-        let kc = KontaktCompat::new();
+        let _kc = KontaktCompat::new();
         assert!(KontaktCompat::is_kontakt_format("test.nkx"));
     }
 
     #[test]
     fn nkc_format_detected() {
-        let kc = KontaktCompat::new();
+        let _kc = KontaktCompat::new();
         assert!(KontaktCompat::is_kontakt_format("test.nkc"));
     }
 
     #[test]
     fn ncw_format_detected() {
-        let kc = KontaktCompat::new();
+        let _kc = KontaktCompat::new();
         assert!(KontaktCompat::is_kontakt_format("test.ncw"));
     }
 
     #[test]
     fn nicnt_format_detected() {
-        let kc = KontaktCompat::new();
+        let _kc = KontaktCompat::new();
         assert!(KontaktCompat::is_kontakt_format("test.nicnt"));
     }
 
     #[test]
     fn non_kontakt_format_not_detected() {
-        let kc = KontaktCompat::new();
+        let _kc = KontaktCompat::new();
         assert!(!KontaktCompat::is_kontakt_format("test.wav"));
         assert!(!KontaktCompat::is_kontakt_format("test.sfz"));
         assert!(!KontaktCompat::is_kontakt_format("test.dspreset"));
