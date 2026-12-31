@@ -862,11 +862,6 @@ impl DesktopApp {
     fn show_biblioteca_tab(&mut self, ui: &mut egui::Ui) {
         let theme = self.theme.clone();
 
-        // Capture the full panel rect BEFORE any content is laid out,
-        // so the "+" button position is calculated from the full available area
-        // and not from the shrunk remaining space after sections.
-        let panel_max_rect = ui.max_rect();
-
         // Collect instruments by format (clone data to avoid borrow conflicts)
         let all_instruments: Vec<(String, String, String)> = self
             .library_manager
@@ -1044,82 +1039,71 @@ impl DesktopApp {
             );
         }
 
-        // ── "+" button: calculated from panel_max_rect captured at start ──
-        // Centro horizontal, 64 px acima da borda inferior do CentralPanel.
-        // Círculo de 56 px, "+" desenhado por duas linhas brancas, texto abaixo.
-        let btn_size = 56.0;
-        let btn_center = egui::pos2(
-            panel_max_rect.center().x,
-            panel_max_rect.bottom() - 64.0,
-        );
-        let btn_rect = egui::Rect::from_center_size(btn_center, egui::Vec2::splat(btn_size));
+        // ── "+" button: bottom-centered using bottom_up layout ──
+        // Posicionado na parte inferior do CentralPanel, acima do teclado.
+        // Sempre visível, independente do conteúdo acima.
+        ui.add_space(16.0);
+        ui.with_layout(egui::Layout::bottom_up(egui::Align::Center), |ui| {
+            // "+" button (first item = at bottom in bottom_up)
+            let btn_size = 56.0;
+            let (rect, response) = ui.allocate_exact_size(
+                [btn_size, btn_size].into(),
+                egui::Sense::click(),
+            );
+            let center = rect.center();
+            let hovered = response.hovered();
+            let painter = ui.painter();
 
-        let response = ui.interact(
-            btn_rect,
-            ui.id().with("add_library_btn"),
-            egui::Sense::click(),
-        );
-        let hovered = response.hovered();
+            painter.circle_filled(
+                center,
+                btn_size / 2.0,
+                if hovered { theme.accent_hover } else { theme.accent },
+            );
+            painter.circle_stroke(
+                center,
+                btn_size / 2.0,
+                egui::Stroke::new(1.5_f32, theme.border),
+            );
 
-        // Desenha o círculo azul
-        ui.painter().circle_filled(
-            btn_center,
-            btn_size / 2.0,
-            if hovered { theme.accent_hover } else { theme.accent },
-        );
-        // Desenha o "+" com duas linhas brancas
-        let half = btn_size / 4.0;
-        let line_stroke = egui::Stroke::new(3.0_f32, egui::Color32::WHITE);
-        ui.painter().line_segment(
-            [
-                egui::pos2(btn_center.x - half, btn_center.y),
-                egui::pos2(btn_center.x + half, btn_center.y),
-            ],
-            line_stroke,
-        );
-        ui.painter().line_segment(
-            [
-                egui::pos2(btn_center.x, btn_center.y - half),
-                egui::pos2(btn_center.x, btn_center.y + half),
-            ],
-            line_stroke,
-        );
+            let half = btn_size / 4.0;
+            let line_stroke = egui::Stroke::new(3.0_f32, egui::Color32::WHITE);
+            painter.line_segment(
+                [
+                    egui::pos2(center.x - half, center.y),
+                    egui::pos2(center.x + half, center.y),
+                ],
+                line_stroke,
+            );
+            painter.line_segment(
+                [
+                    egui::pos2(center.x, center.y - half),
+                    egui::pos2(center.x, center.y + half),
+                ],
+                line_stroke,
+            );
 
-        // Texto abaixo do botão
-        let label_rect = egui::Rect::from_center_size(
-            egui::pos2(panel_max_rect.center().x, panel_max_rect.bottom() - 64.0 - 20.0),
-            egui::Vec2::new(160.0, 20.0),
-        );
-        ui.painter().text(
-            label_rect.center(),
-            egui::Align2::CENTER_CENTER,
-            "Adicionar biblioteca",
-            egui::FontId::proportional(13.0),
-            theme.text_primary,
-        );
+            ui.add_space(8.0);
 
-        if response.hovered() {
-            ui.ctx().set_cursor_icon(egui::CursorIcon::PointingHand);
-        }
-        if response.clicked() {
-            if let Some(dir) = rfd::FileDialog::new().pick_folder() {
-                self.start_library_scan(dir);
+            ui.label(
+                egui::RichText::new("Adicionar biblioteca")
+                    .color(theme.text_primary)
+                    .strong(),
+            );
+
+            if response.hovered() {
+                ui.ctx().set_cursor_icon(egui::CursorIcon::PointingHand);
             }
-        }
+            if response.clicked() {
+                if let Some(dir) = rfd::FileDialog::new().pick_folder() {
+                    self.start_library_scan(dir);
+                }
+            }
 
-        if let Some(err) = &self.scan_error {
-            let err_rect = egui::Rect::from_center_size(
-                egui::pos2(panel_max_rect.center().x, panel_max_rect.bottom() - 64.0 - 48.0),
-                egui::Vec2::new(200.0, 16.0),
-            );
-            ui.painter().text(
-                err_rect.center(),
-                egui::Align2::CENTER_CENTER,
-                err,
-                egui::FontId::proportional(11.0),
-                theme.error,
-            );
-        }
+            if let Some(err) = &self.scan_error {
+                ui.add_space(8.0);
+                ui.colored_label(theme.error, err);
+            }
+        });
     }
 
     /// Instrument screen: cover + full-width name at the top, then
@@ -1260,73 +1244,65 @@ impl DesktopApp {
     }
 
     /// Settings window content: category column on the left, content on the right.
+    /// Uses allocate_ui to properly constrain column widths without overlap.
     fn show_settings_window(&mut self, ui: &mut egui::Ui) {
         let theme = self.theme.clone();
 
         ui.horizontal(|ui| {
-            // ── Left column: categories ──
-            egui::Frame::none()
-                .fill(theme.bg_panel)
-                .inner_margin(egui::Margin::same(8.0))
-                .show(ui, |ui| {
-                    ui.set_min_width(150.0);
-                    ui.set_max_width(150.0);
-                    ui.add_space(8.0);
+            // ── Left column: categories (fixed 150px) ──
+            ui.allocate_ui(egui::Vec2::new(150.0, ui.available_height()), |left_ui| {
+                left_ui.add_space(8.0);
 
-                    for tab in [
-                        SettingsTab::Appearance,
-                        SettingsTab::Libraries,
-                        SettingsTab::Audio,
-                        SettingsTab::Midi,
-                    ] {
-                        let is_active = self.settings_tab == tab;
-                        let btn_rect = ui.available_rect_before_wrap();
+                for tab in [
+                    SettingsTab::Appearance,
+                    SettingsTab::Libraries,
+                    SettingsTab::Audio,
+                    SettingsTab::Midi,
+                ] {
+                    let is_active = self.settings_tab == tab;
 
-                        // Draw active background BEFORE the label so text is visible on top
-                        if is_active {
-                            ui.painter().rect_filled(btn_rect.shrink(4.0), 6.0, theme.accent);
-                        }
-
-                        // Draw label manually so we control text color on active bg
-                        let response = ui.add(
-                            egui::Label::new(
-                                egui::RichText::new(tab.label())
-                                    .strong()
-                                    .color(if is_active {
-                                        egui::Color32::WHITE
-                                    } else {
-                                        theme.text_secondary
-                                    }),
-                            )
-                            .sense(egui::Sense::click()),
-                        );
-                        if response.clicked() {
-                            self.settings_tab = tab;
-                        }
-
-                        ui.add_space(6.0);
+                    // Draw active background highlight
+                    if is_active {
+                        let btn_rect = left_ui.available_rect_before_wrap();
+                        left_ui.painter().rect_filled(btn_rect.shrink(4.0), 6.0, theme.accent);
                     }
 
-                    ui.add_space(8.0);
-                });
+                    let response = left_ui.add(
+                        egui::Label::new(
+                            egui::RichText::new(tab.label())
+                                .strong()
+                                .color(if is_active {
+                                    egui::Color32::WHITE
+                                } else {
+                                    theme.text_secondary
+                                }),
+                        )
+                        .sense(egui::Sense::click()),
+                    );
+                    if response.clicked() {
+                        self.settings_tab = tab;
+                    }
+
+                    left_ui.add_space(6.0);
+                }
+
+                left_ui.add_space(8.0);
+            });
 
             ui.add_space(12.0);
 
-            // ── Right column: content ──
-            egui::Frame::none()
-                .fill(theme.bg_main)
-                .inner_margin(egui::Margin::same(16.0))
-                .show(ui, |ui| {
-                    ui.set_min_width(0.0);
-                    ui.set_max_width(f32::INFINITY);
+            // ── Right column: content (fills remaining width) ──
+            ui.allocate_ui(ui.available_size(), |mut right_ui| {
+                right_ui.set_min_width(0.0);
+                right_ui.set_max_width(f32::INFINITY);
 
-                    match self.settings_tab {
-                        SettingsTab::Appearance => self.show_settings_appearance(ui, &theme),
-                        SettingsTab::Libraries => self.show_settings_libraries(ui, &theme),
-                        SettingsTab::Audio => self.show_settings_audio(ui, &theme),
-                        SettingsTab::Midi => self.show_settings_midi(ui, &theme),
-                    }
-                });
+                match self.settings_tab {
+                    SettingsTab::Appearance => self.show_settings_appearance(&mut right_ui, &theme),
+                    SettingsTab::Libraries => self.show_settings_libraries(&mut right_ui, &theme),
+                    SettingsTab::Audio => self.show_settings_audio(&mut right_ui, &theme),
+                    SettingsTab::Midi => self.show_settings_midi(&mut right_ui, &theme),
+                }
+            });
         });
     }
 
@@ -1496,14 +1472,7 @@ impl DesktopApp {
             ui.set_max_width(260.0);
             ui.add_space(16.0);
 
-            // Search bar
-            ui.label(
-                egui::RichText::new("Buscar bibliotecas...")
-                    .strong()
-                    .size(13.0)
-                    .color(theme.text_secondary),
-            );
-            ui.add_space(4.0);
+            // Search bar (label rendered inside search_filter.show)
             self.search_filter.show(ui, &theme);
 
             ui.add_space(16.0);
