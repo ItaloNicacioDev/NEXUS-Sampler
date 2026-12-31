@@ -69,7 +69,7 @@ dasp = "0.11"
 midir = "0.8"
 
 # Cover art decoding (bibliotecas)
-image = { version = "0.25", default-features = false, features = ["jpeg", "png", "webp"] }
+image = { version = "0.25", default-features = false, features = ["jpeg", "png"] }
 
 # HTTP client for cover downloads
 reqwest = { version = "0.11", default-features = false, features = ["blocking"] }
