@@ -7,9 +7,8 @@
 use crate::ui::play::knob::Knob;
 use crate::ui::theme::Theme;
 use egui::Ui;
-use nexus_core::{CcMapping, EnvelopeDefinition, PlaybackParameters};
+use nexus_core::InstrumentId;
 use nexus_instrument_engine::InstrumentEngine;
-use nexus_instrument_engine::InstrumentId;
 
 /// A single controllable parameter.
 #[derive(Debug, Clone)]
@@ -283,7 +282,6 @@ impl ParameterPanel {
 #[cfg(test)]
 mod tests {
     use super::*;
-    use nexus_core::ZoneDefinition;
 
     #[test]
     fn parameter_panel_default() {
