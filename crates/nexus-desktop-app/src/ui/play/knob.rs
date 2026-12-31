@@ -7,6 +7,7 @@ use crate::ui::theme::Theme;
 use egui::Ui;
 
 /// A rotary knob control.
+#[derive(Debug, Clone)]
 pub struct Knob {
     pub name: String,
     pub value: f32,
