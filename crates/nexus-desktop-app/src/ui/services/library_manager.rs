@@ -190,7 +190,7 @@ impl LibraryManager {
 }
 
 /// Stable hash for id generation (deterministic across runs).
-fn hash_str(s: &str) -> u64 {
+pub fn hash_str(s: &str) -> u64 {
     s.bytes().fold(0u64, |acc, b| acc.wrapping_add(b as u64) * 31)
 }
 
