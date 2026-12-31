@@ -32,7 +32,7 @@ impl SoundBlock {
     pub fn show(&mut self, ui: &mut Ui, theme: &Theme) {
         egui::Frame::none()
             .fill(theme.bg_panel)
-            .stroke(egui::Stroke::new(1.0, theme.border))
+            .stroke(egui::Stroke::new(1.0_f32, theme.border))
             .inner_margin(10.0)
             .show(ui, |ui| {
                 // Header with name and enable toggle
