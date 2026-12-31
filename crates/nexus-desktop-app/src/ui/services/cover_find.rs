@@ -7,7 +7,11 @@
 use std::path::{Path, PathBuf};
 
 /// Extensions recognized as cover images.
-pub const COVER_EXTENSIONS: &[&str] = &["png", "jpg", "jpeg", "webp", "bmp"];
+///
+/// Somente formatos que o `image` consegue decodificar com as features
+/// habilitadas no Cargo.toml (`jpeg`, `png`). Descobrir webp/bmp aqui faria
+/// o indexador "encontrar" uma capa que depois não renderizaria.
+pub const COVER_EXTENSIONS: &[&str] = &["png", "jpg", "jpeg"];
 
 /// Filename keywords that suggest a cover image (checked in priority order).
 /// Earlier entries rank higher.
