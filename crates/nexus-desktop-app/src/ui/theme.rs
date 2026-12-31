@@ -3,6 +3,8 @@
 //! All visual values are centralized here as design tokens. No component
 //! should invent colors, spacing, or dimensions arbitrarily.
 
+use std::collections::BTreeMap;
+
 use egui::{Color32, FontId, Stroke};
 
 /// Visual theme variant.
@@ -286,7 +288,7 @@ impl Theme {
         style.visuals.widgets.active.bg_stroke = Stroke::new(1.0, self.accent);
 
         // Tipografia: mínimo 13 px
-        style.text_styles = egui::BTreeMap::from([
+        style.text_styles = BTreeMap::from([
             (egui::TextStyle::Heading, FontId::proportional(20.0)),
             (egui::TextStyle::Body, FontId::proportional(14.0)),
             (egui::TextStyle::Button, FontId::proportional(14.0)),
