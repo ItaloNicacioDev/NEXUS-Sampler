@@ -57,10 +57,10 @@ impl LibraryItem {
         } else {
             theme.bg_panel
         };
-        painter.rect_filled(rect, 8.0, bg_color);
+        painter.rect_filled(rect, 10.0, bg_color);
         painter.rect_stroke(
             rect,
-            8.0,
+            10.0,
             egui::Stroke::new(
                 1.0_f32,
                 if self.is_selected {
