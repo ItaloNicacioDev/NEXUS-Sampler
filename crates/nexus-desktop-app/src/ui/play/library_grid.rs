@@ -234,7 +234,7 @@ mod tests {
     fn library_grid_set_covers() {
         let mut grid = LibraryGrid::new();
         let mut covers = HashMap::new();
-        covers.insert("inst_1".to_string(), PathBuf::from("/lib/cover.png"));
+        covers.insert("inst_1".to_string(), Some(PathBuf::from("/lib/cover.png")));
         grid.set_covers(covers);
         assert!(grid.covers.contains_key("inst_1"));
     }
