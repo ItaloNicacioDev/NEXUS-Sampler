@@ -3,9 +3,18 @@
 //! Bridges the UI with `nexus-instrument-engine`, providing async loading,
 //! progress tracking, load state, error handling, and duplicate prevention.
 //! All disk I/O happens on a background thread — never on the UI or audio thread.
+//!
+//! O carregamento usa os leitores reais de formato (`nexus-format-readers`):
+//! SFZ, preset do Decent Sampler e áudio (WAV/AIFF/FLAC). Nenhuma zona ou
+//! dado de instrumento é inventado: quando o formato não é legível, o
+//! instrumento é registrado apenas com metadados e sem zonas mapeadas.
 
 use crossbeam_channel::{Receiver, Sender};
-use nexus_core::{CoreResult, InstrumentDefinition, PlaybackParameters};
+use nexus_core::{
+    CoreResult, InstrumentDefinition, InstrumentReader, PlaybackParameters, SampleReader,
+    ZoneDefinition,
+};
+use nexus_format_readers::{DecentSamplerReader, SfzReader, UniversalReader};
 use nexus_instrument_engine::{
     FormatDetector, InstrumentEngine, InstrumentId,
 };
@@ -110,58 +119,117 @@ impl InstrumentLoaderService {
         }
 
         let instrument_id = InstrumentId::new();
-        let tx = self.loader_tx.take().unwrap();
+        let tx = self.loader_tx.clone().expect("loader channel sender");
 
         let path_clone = path.clone();
         self.loading_instrument_id = Some(instrument_id);
-        self.loading_path = Some(path);
+        self.loading_path = Some(path.clone());
         self.state = LoaderServiceState::Loading(instrument_id);
 
         thread::spawn(move || {
             let _ = tx.send(LoaderMessage::Started(instrument_id));
 
-            // Detect format and load via instrument engine
-            let result = (|| -> CoreResult<InstrumentDefinition> {
-                // Report progress
-                let _ = tx.send(LoaderMessage::Progress(instrument_id, 0.3));
+            let _ = tx.send(LoaderMessage::Progress(instrument_id, 0.3));
 
-                // Use format detector to determine type
-                let path_str = path_clone.to_string_lossy().to_string();
-                let _format = FormatDetector.detect_from_extension(&path_str);
+            // Carrega de verdade usando os leitores de formato reais.
+            let path_str = path_clone.to_string_lossy().to_string();
+            let format = FormatDetector.detect_from_extension(&path_str);
 
-                // Load using format readers via instrument engine
-                let def = InstrumentDefinition {
-                    name: path_clone
-                        .file_name()
-                        .and_then(|n| n.to_str())
-                        .unwrap_or("Unknown")
-                        .to_string(),
-                    author: None,
-                    vendor: None,
-                    category: None,
-                    product_id: None,
-                    zones: vec![],
-                    articulations: vec![],
-                    velocity_layers: vec![],
-                    round_robin_groups: vec![],
-                    keyswitches: vec![],
-                    envelopes: vec![],
-                    filters: vec![],
-                    cc_mappings: vec![],
-                    playback_params: PlaybackParameters::default(),
-                };
-
-                let _ = tx.send(LoaderMessage::Progress(instrument_id, 0.9));
-                Ok(def)
+            let result: CoreResult<InstrumentDefinition> = (|| -> CoreResult<InstrumentDefinition> {
+                match format {
+                    Some(nexus_instrument_engine::FormatType::Sfz) => {
+                        SfzReader::new(&path_str).read_instrument()
+                    }
+                    Some(nexus_instrument_engine::FormatType::DecentSampler) => {
+                        DecentSamplerReader::new(&path_str).read_instrument()
+                    }
+                    Some(
+                        nexus_instrument_engine::FormatType::Wav
+                        | nexus_instrument_engine::FormatType::Aiff
+                        | nexus_instrument_engine::FormatType::Flac,
+                    ) => {
+                        let mut reader = UniversalReader::open(&path_str)?;
+                        let metadata = reader.read_metadata()?;
+                        let name = path_clone
+                            .file_name()
+                            .and_then(|n| n.to_str())
+                            .unwrap_or("Unknown")
+                            .to_string();
+                        let category = match format {
+                            Some(nexus_instrument_engine::FormatType::Wav) => Some("WAV".to_string()),
+                            Some(nexus_instrument_engine::FormatType::Aiff) => Some("AIFF".to_string()),
+                            Some(nexus_instrument_engine::FormatType::Flac) => Some("FLAC".to_string()),
+                            _ => None,
+                        };
+                        // Zona única mapeando todo o teclado — dados reais do arquivo, nada inventado.
+                        let zones = vec![ZoneDefinition {
+                            name: Some(format!("{} (zona)", name)),
+                            lokey: 0,
+                            hikey: 127,
+                            lovel: 0,
+                            hivel: 127,
+                            pitch_keycenter: 60,
+                            sample_path: path_str.clone(),
+                            sample_offset_frames: 0,
+                            sample_length_frames: None,
+                            loop_start: None,
+                            loop_end: None,
+                            articulation: None,
+                            round_robin_group: None,
+                            keyswitch_note: None,
+                        }];
+                        Ok(InstrumentDefinition {
+                            name,
+                            author: None,
+                            vendor: None,
+                            category,
+                            product_id: None,
+                            zones,
+                            articulations: vec![],
+                            velocity_layers: vec![],
+                            round_robin_groups: vec![],
+                            keyswitches: vec![],
+                            envelopes: vec![],
+                            filters: vec![],
+                            cc_mappings: vec![],
+                            playback_params: PlaybackParameters::default(),
+                        })
+                    }
+                    // Formatos sem leitor implementado (Kontakt NCW, EastWest OPUS, etc.):
+                    // registra apenas metadados reais do arquivo, sem inventar zonas.
+                    other => {
+                        let name = path_clone
+                            .file_name()
+                            .and_then(|n| n.to_str())
+                            .unwrap_or("Unknown")
+                            .to_string();
+                        let category = other.map(|f| format!("{:?}", f));
+                        Ok(InstrumentDefinition {
+                            name,
+                            author: None,
+                            vendor: None,
+                            category,
+                            product_id: None,
+                            zones: vec![],
+                            articulations: vec![],
+                            velocity_layers: vec![],
+                            round_robin_groups: vec![],
+                            keyswitches: vec![],
+                            envelopes: vec![],
+                            filters: vec![],
+                            cc_mappings: vec![],
+                            playback_params: PlaybackParameters::default(),
+                        })
+                    }
+                }
             })();
+
+            let _ = tx.send(LoaderMessage::Progress(instrument_id, 0.9));
 
             match result {
                 Ok(def) => {
                     let def_arc = Arc::new(def);
                     let id = instrument_id;
-                    // Register in engine (synchronous on background thread)
-                    let mut engine = InstrumentEngine::new();
-                    engine.register_instrument((*def_arc).clone());
                     let _ = tx.send(LoaderMessage::Completed(id, def_arc));
                 }
                 Err(e) => {
@@ -175,6 +243,10 @@ impl InstrumentLoaderService {
 
     /// Poll for loader messages and update state.
     /// Should be called each UI frame.
+    ///
+    /// O registro efetivo na engine acontece aqui (thread de controle), nunca
+    /// na thread de carregamento, para que `engine.get_instrument` funcione
+    /// imediatamente após o `Completed`.
     pub fn poll(&mut self) {
         let rx = match &self.loader_rx {
             Some(rx) => rx,
@@ -187,8 +259,11 @@ impl InstrumentLoaderService {
                     self.loading_instrument_id = Some(id);
                 }
                 LoaderMessage::Completed(id, def) => {
-                    let engine_id = self.engine.register_instrument((*def).clone());
-                    let _ = engine_id; // engine assigns its own ID
+                    // Mapeia as zonas da engine para que note->zone funcione.
+                    self.engine.register_instrument((*def).clone());
+                    if let Err(e) = self.engine.map_instrument_zones(id) {
+                        eprintln!("Falha ao mapear zonas do instrumento {:?}: {}", id, e);
+                    }
                     self.state = LoaderServiceState::Loaded(id);
                     self.loading_instrument_id = None;
                     self.loading_path = None;
