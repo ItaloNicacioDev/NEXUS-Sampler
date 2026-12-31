@@ -2192,6 +2192,7 @@ impl DesktopApp {
             });
         }
     }
+}
 
     #[cfg(test)]
 mod tests {
