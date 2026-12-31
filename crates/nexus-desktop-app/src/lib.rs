@@ -37,7 +37,7 @@ use crate::ui::play::{
 use crate::ui::services::{
     instrument_loader::InstrumentLoaderService,
     library_manager::LibraryManager,
-    library_scan::LibraryScanService,
+    library_scan::{LibraryScanService, ScanMessage},
     notifications::NotificationManager,
     persistence::PersistenceManager,
 };
@@ -416,6 +416,45 @@ impl eframe::App for DesktopApp {
         // Poll async loader
         self.poll_loader();
 
+        // Background library scan (triggered by the "+" button)
+        for msg in self.library_scan_service.poll() {
+            match msg {
+                ScanMessage::Progress { dir, files_found } => {
+                    let _ = (dir, files_found);
+                }
+                ScanMessage::Completed {
+                    dir,
+                    instrument_paths,
+                    cover,
+                } => {
+                    let added = self
+                        .library_manager
+                        .register_library(&dir, cover, instrument_paths);
+                    if added > 0 {
+                        let _ = self.save_library_state();
+                        let name = dir
+                            .file_name()
+                            .and_then(|n| n.to_str())
+                            .unwrap_or("Biblioteca")
+                            .to_string();
+                        self.notifications
+                            .success(format!("Biblioteca adicionada: {}", name));
+                    } else {
+                        self.notifications
+                            .warning("Nenhum arquivo compatível encontrado".to_string());
+                    }
+                }
+                ScanMessage::Failed { dir, error } => {
+                    self.scan_error = Some(error.clone());
+                    self.notifications.error(format!(
+                        "Falha ao varrer {}: {}",
+                        dir.display(),
+                        error
+                    ));
+                }
+            }
+        }
+
         // Apply theme to egui context
         self.theme.apply_to_ctx(ctx);
 
@@ -461,14 +500,19 @@ impl eframe::App for DesktopApp {
             }
         }
 
-        // Top header bar (40px)
+        // Top header bar (40px): logo, Arquivo, tema
         egui::TopBottomPanel::top("header_bar").show(ctx, |ui| {
             ui.horizontal(|ui| {
                 ui.set_min_height(40.0);
                 ui.set_max_height(40.0);
 
                 // NEXUS logo
-                ui.heading(egui::RichText::new("NEXUS").strong().size(20.0));
+                ui.heading(
+                    egui::RichText::new("NEXUS")
+                        .strong()
+                        .size(20.0)
+                        .color(self.theme.accent),
+                );
                 ui.add_space(8.0);
                 ui.separator();
                 ui.add_space(8.0);
@@ -477,34 +521,24 @@ impl eframe::App for DesktopApp {
                 if ui.button("Arquivo").clicked() {
                     // File menu
                 }
-                if ui.button("Biblioteca").clicked() {
-                    self.sidebar_open = !self.sidebar_open;
-                }
-                if ui.button("Exibir").clicked() {
-                    // View menu
-                }
 
-                ui.separator();
-
-                // CPU / RAM / Voices indicators (right side)
                 ui.with_layout(egui::Layout::right_to_left(egui::Align::Center), |ui| {
-                    ui.label(
-                        egui::RichText::new(format!("Voices: 0"))
-                            .color(self.theme.text_secondary)
-                            .small(),
-                    );
-                    ui.separator();
-                    ui.label(
-                        egui::RichText::new(format!("RAM: 0 MB"))
-                            .color(self.theme.text_secondary)
-                            .small(),
-                    );
-                    ui.separator();
-                    ui.label(
-                        egui::RichText::new(format!("CPU: 0%"))
-                            .color(self.theme.text_secondary)
-                            .small(),
-                    );
+                    // Tema (clique alterna escuro/claro)
+                    let tema_label = match self.theme.variant {
+                        crate::ui::theme::ThemeVariant::Dark => "Claro",
+                        crate::ui::theme::ThemeVariant::Light => "Escuro",
+                    };
+                    if ui.button(format!("Tema: {}", tema_label)).clicked() {
+                        self.theme.variant = match self.theme.variant {
+                            crate::ui::theme::ThemeVariant::Dark => {
+                                crate::ui::theme::ThemeVariant::Light
+                            }
+                            crate::ui::theme::ThemeVariant::Light => {
+                                crate::ui::theme::ThemeVariant::Dark
+                            }
+                        };
+                        self.theme.apply_to_ctx(ctx);
+                    }
                 });
             });
         });
@@ -516,21 +550,24 @@ impl eframe::App for DesktopApp {
                 if self.sidebar_open {
                     ui.set_min_width(280.0);
                     ui.set_max_width(280.0);
-                    self.show_sidebar(ui);
+                    if self.instrument_view.definition.is_some() {
+                        self.show_sidebar(ui);
+                    } else {
+                        self.show_biblioteca_sidebar(ui);
+                    }
                     ui.separator();
                 }
 
-                // Main content area (flexible)
+                // Main content area (flexible, fills remaining space)
                 ui.vertical(|ui| {
-                    // Header strip with instrument name + config button
-                    ui.set_min_height(60.0);
-                    self.show_header_strip(ui);
-                    ui.separator();
-
-                    // Main content: performance area + sound panel
                     ui.set_min_height(0.0);
                     ui.set_max_height(f32::INFINITY);
-                    self.show_main_content(ui);
+
+                    if self.instrument_view.definition.is_some() {
+                        self.show_instrument_screen(ui);
+                    } else {
+                        self.show_empty_state(ui);
+                    }
                 });
             });
         });
@@ -566,6 +603,259 @@ impl eframe::App for DesktopApp {
 }
 
 impl DesktopApp {
+    /// Empty state: shown when no instrument is loaded.
+    /// Center: discrete hint, circular "+" button (72px) at the bottom above
+    /// the keyboard bar, "Adicionar biblioteca" under it.
+    fn show_empty_state(&mut self, ui: &mut egui::Ui) {
+        let theme = self.theme.clone();
+
+        // bottom_up: primeiro item fica mais próximo do teclado (rodapé)
+        ui.with_layout(egui::Layout::bottom_up(egui::Align::Center), |ui| {
+            ui.label(
+                egui::RichText::new("Adicionar biblioteca")
+                    .color(theme.text_primary)
+                    .strong(),
+            );
+
+            ui.add_space(12.0);
+
+            // Circular "+" button (72 px), highlights on hover
+            let (rect, response) = ui.allocate_exact_size(
+                [72.0, 72.0].into(),
+                egui::Sense::click(),
+            );
+            let center = rect.center();
+            let hovered = response.hovered();
+            let painter = ui.painter();
+            painter.circle_filled(
+                center,
+                36.0,
+                if hovered {
+                    theme.accent
+                } else {
+                    theme.bg_active
+                },
+            );
+            painter.circle_stroke(
+                center,
+                36.0,
+                egui::Stroke::new(1.5_f32, theme.border),
+            );
+            painter.text(
+                center,
+                egui::Align2::CENTER_CENTER,
+                "+",
+                egui::FontId::proportional(32.0),
+                theme.text_primary,
+            );
+            if response.hovered() {
+                ui.ctx().set_cursor_icon(egui::CursorIcon::PointingHand);
+            }
+            if response.clicked() {
+                if let Some(dir) = rfd::FileDialog::new().pick_folder() {
+                    self.start_library_scan(dir);
+                }
+            }
+
+            ui.add_space(48.0);
+
+            ui.label(
+                egui::RichText::new("Arraste um instrumento aqui ou adicione uma biblioteca")
+                    .color(theme.text_secondary)
+                    .small(),
+            );
+
+            if let Some(err) = &self.scan_error {
+                ui.add_space(8.0);
+                ui.colored_label(theme.error, err);
+            }
+        });
+    }
+
+    /// Biblioteca sidebar: title, search and instrument grid.
+    /// Shows "Nenhuma biblioteca ainda" when empty.
+    fn show_biblioteca_sidebar(&mut self, ui: &mut egui::Ui) {
+        let theme = self.theme.clone();
+
+        ui.vertical(|ui| {
+            ui.set_min_width(280.0);
+            ui.set_max_width(280.0);
+
+            ui.label(
+                egui::RichText::new("Bibliotecas")
+                    .strong()
+                    .size(18.0)
+                    .color(theme.text_primary),
+            );
+            ui.separator();
+            ui.add_space(4.0);
+
+            // Busca
+            self.search_filter.show(ui, &theme);
+
+            ui.add_space(8.0);
+            ui.separator();
+            ui.add_space(4.0);
+
+            // Grade de instrumentos das bibliotecas registradas
+            if self.library_manager.collection.instruments.is_empty() {
+                ui.label(
+                    egui::RichText::new("Nenhuma biblioteca ainda")
+                        .color(theme.text_secondary),
+                );
+                ui.add_space(8.0);
+                ui.label(
+                    egui::RichText::new("Clique em \u{2795} para adicionar uma pasta de instrumentos")
+                        .color(theme.text_disabled)
+                        .small(),
+                );
+            } else {
+                let covers = self.build_library_covers();
+                self.library_grid.set_covers(covers);
+                if let Some(id) = self.library_grid.show(ui, &theme) {
+                    self.load_instrument_by_id(&id);
+                }
+            }
+        });
+    }
+
+    /// Instrument screen: cover + full-width name at the top, then
+    /// side-by-side blocks (only blocks with parameters), with knobs.
+    fn show_instrument_screen(&mut self, ui: &mut egui::Ui) {
+        let def = match &self.instrument_view.definition {
+            Some(def) => def,
+            None => return,
+        };
+        let theme = self.theme.clone();
+
+        // Capa + nome, largura total
+        egui::Frame::none()
+            .fill(theme.bg_panel)
+            .stroke(egui::Stroke::new(1.0_f32, theme.border))
+            .rounding(8.0)
+            .inner_margin(egui::Margin::same(16.0))
+            .show(ui, |ui| {
+                ui.horizontal(|ui| {
+                    // Cover placeholder / art
+                    let cover_rect = egui::Rect::from_center_size(
+                        ui.cursor().min + egui::Vec2::new(32.0, 32.0),
+                        egui::Vec2::splat(64.0),
+                    );
+                    ui.painter().rect_filled(cover_rect, 8.0, theme.bg_surface);
+                    ui.painter().rect_stroke(
+                        cover_rect,
+                        8.0,
+                        egui::Stroke::new(1.0_f32, theme.border),
+                    );
+                    ui.painter().text(
+                        cover_rect.center(),
+                        egui::Align2::CENTER_CENTER,
+                        "♪",
+                        egui::FontId::proportional(32.0),
+                        theme.text_secondary,
+                    );
+
+                    ui.add_space(16.0);
+
+                    ui.vertical(|ui| {
+                        ui.label(
+                            egui::RichText::new(&def.name)
+                                .strong()
+                                .size(20.0)
+                                .color(theme.text_primary),
+                        );
+                        if let Some(vendor) = &def.vendor {
+                            ui.label(
+                                egui::RichText::new(vendor)
+                                    .color(theme.text_secondary)
+                                    .small(),
+                            );
+                        }
+                    });
+                });
+            });
+
+        ui.add_space(8.0);
+
+        // Blocos lado a lado — só os que têm parâmetros, com knobs
+        let instrument_id = self
+            .loader
+            .engine()
+            .list_instruments()
+            .first()
+            .copied();
+        if let Some(id) = instrument_id {
+            self.parameter_panel
+                .show(ui, &theme, self.loader.engine_mut(), id);
+        }
+    }
+
+    /// Start scanning a folder picked by the user.
+    fn start_library_scan(&mut self, dir: PathBuf) {
+        self.scan_error = None;
+        if !self.library_scan_service.start(dir.clone()) {
+            self.notifications
+                .warning("Varredura já em andamento".to_string());
+            return;
+        }
+        let name = dir
+            .file_name()
+            .and_then(|n| n.to_str())
+            .unwrap_or("Pasta")
+            .to_string();
+        self.notifications.info(format!(
+            "Varredurando \"{}\" em segundo plano…",
+            name
+        ));
+    }
+
+    /// Build cover paths keyed by instrument id from the current collection.
+    fn build_library_covers(&self) -> std::collections::HashMap<String, Option<PathBuf>> {
+        let mut covers = std::collections::HashMap::new();
+        for lib in &self.library_manager.collection.libraries {
+            let cover = lib.cover_path.clone();
+            for inst_id in &lib.instrument_ids {
+                covers.insert(inst_id.clone(), cover.clone());
+            }
+        }
+        covers
+    }
+
+    /// Load the instrument with the given id from the library collection.
+    fn load_instrument_by_id(&mut self, id: &str) {
+        let inst = match self
+            .library_manager
+            .collection
+            .instruments
+            .iter()
+            .find(|i| i.id == id)
+            .cloned()
+        {
+            Some(inst) => inst,
+            None => return,
+        };
+        let path = inst.file_path.clone();
+        self.favorites_recents.add_recent(id.to_string());
+        let _ = self.save_library_state();
+        self.load_instrument_async(path);
+        self.notifications
+            .info(format!("Carregando: {}", inst.name));
+    }
+
+    /// Persist library folders + collection to disk.
+    fn save_library_state(&self) -> std::io::Result<()> {
+        let state = crate::ui::services::persistence::AppState {
+            schema_version: crate::ui::services::persistence::SCHEMA_VERSION,
+            library_collection: self.library_manager.collection.clone(),
+            favorite_instrument_ids: self.favorites_recents.favorites.clone(),
+            recent_instrument_ids: self.favorites_recents.recents.clone(),
+            library_dirs: self.library_manager.library_dirs.clone(),
+            window_size: None,
+            theme_variant: self.theme.variant.label().to_string(),
+        };
+        self.persistence.save(&state)
+    }
+
     /// Sidebar: Instrumento, Busca, Biblioteca grid (3 columns).
     fn show_sidebar(&mut self, ui: &mut egui::Ui) {
         ui.set_min_width(280.0);
