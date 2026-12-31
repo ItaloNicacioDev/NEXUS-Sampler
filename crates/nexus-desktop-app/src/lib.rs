@@ -546,12 +546,11 @@ impl eframe::App for DesktopApp {
             }
         }
 
-        // ── Top header bar (40px): logo + centered tabs ──
+        // ── Top header bar (56px): logo left + centered tabs ──
         egui::TopBottomPanel::top("header_bar").show(ctx, |ui| {
-            ui.set_min_height(40.0);
-            ui.set_max_height(40.0);
+            ui.set_min_height(56.0);
+            ui.set_max_height(56.0);
             ui.vertical_centered(|ui| {
-                ui.add_space(4.0);
                 ui.horizontal(|ui| {
                     // NEXUS logo
                     ui.heading(
@@ -560,9 +559,9 @@ impl eframe::App for DesktopApp {
                             .size(20.0)
                             .color(self.theme.accent),
                     );
-                    ui.add_space(16.0);
+                    ui.add_space(24.0);
 
-                    // Tabs centered (segmented control)
+                    // Tabs centered with active underline
                     self.navigation.show_tab_bar(ui, &self.theme);
                 });
             });
@@ -636,8 +635,9 @@ impl eframe::App for DesktopApp {
             let mut settings_open = self.settings_open;
             egui::Window::new("Configurações")
                 .open(&mut settings_open)
-                .default_size([560.0, 420.0])
-                .resizable(true)
+                .fixed_size([640.0, 420.0])
+                .collapsible(false)
+                .resizable(false)
                 .show(ctx, |ui| {
                     self.show_settings_window(ui);
                 });
@@ -778,7 +778,7 @@ impl DesktopApp {
                                 theme.border
                             },
                         ))
-                        .rounding(8.0)
+                        .rounding(10.0)
                         .inner_margin(egui::Margin::same(10.0))
                         .show(ui, |ui| {
                             ui.set_min_size(egui::Vec2::new(card_w, card_h));
@@ -942,7 +942,7 @@ impl DesktopApp {
                                             theme.border
                                         },
                                     ))
-                                    .rounding(8.0)
+                                    .rounding(10.0)
                                     .inner_margin(egui::Margin::same(10.0))
                                     .show(ui, |ui| {
                                         ui.set_min_size(egui::Vec2::new(card_w, card_h));
@@ -1028,55 +1028,83 @@ impl DesktopApp {
             );
         }
 
-        // Bottom-centered "+" button (above keyboard bar), 64 px
-        ui.with_layout(egui::Layout::bottom_up(egui::Align::Center), |ui| {
-            ui.add_space(12.0);
+        // ── "+" button: calculated from ui.max_rect() ──
+        // Centro horizontal, 64 px acima da borda inferior do CentralPanel.
+        // Círculo de 56 px, "+" desenhado por duas linhas brancas, texto abaixo.
+        let max_rect = ui.max_rect();
+        let btn_size = 56.0;
+        let btn_center = egui::pos2(
+            max_rect.center().x,
+            max_rect.bottom() - 64.0,
+        );
+        let btn_rect = egui::Rect::from_center_size(btn_center, egui::Vec2::splat(btn_size));
 
-            ui.label(
-                egui::RichText::new("Adicionar biblioteca")
-                    .color(theme.text_primary)
-                    .strong(),
-            );
-            ui.add_space(12.0);
+        let response = ui.interact(
+            btn_rect,
+            ui.id().with("add_library_btn"),
+            egui::Sense::click(),
+        );
+        let hovered = response.hovered();
 
-            let (rect, response) = ui.allocate_exact_size(
-                [64.0, 64.0].into(),
-                egui::Sense::click(),
+        // Desenha o círculo azul
+        ui.painter().circle_filled(
+            btn_center,
+            btn_size / 2.0,
+            if hovered { theme.accent_hover } else { theme.accent },
+        );
+        // Desenha o "+" com duas linhas brancas
+        let half = btn_size / 4.0;
+        let line_stroke = egui::Stroke::new(3.0_f32, egui::Color32::WHITE);
+        ui.painter().line_segment(
+            [
+                egui::pos2(btn_center.x - half, btn_center.y),
+                egui::pos2(btn_center.x + half, btn_center.y),
+            ],
+            line_stroke,
+        );
+        ui.painter().line_segment(
+            [
+                egui::pos2(btn_center.x, btn_center.y - half),
+                egui::pos2(btn_center.x, btn_center.y + half),
+            ],
+            line_stroke,
+        );
+
+        // Texto abaixo do botão
+        let label_rect = egui::Rect::from_center_size(
+            egui::pos2(max_rect.center().x, max_rect.bottom() - 64.0 - 20.0),
+            egui::Vec2::new(160.0, 20.0),
+        );
+        ui.painter().text(
+            label_rect.center(),
+            egui::Align2::CENTER_CENTER,
+            "Adicionar biblioteca",
+            egui::FontId::proportional(13.0),
+            theme.text_primary,
+        );
+
+        if response.hovered() {
+            ui.ctx().set_cursor_icon(egui::CursorIcon::PointingHand);
+        }
+        if response.clicked() {
+            if let Some(dir) = rfd::FileDialog::new().pick_folder() {
+                self.start_library_scan(dir);
+            }
+        }
+
+        if let Some(err) = &self.scan_error {
+            let err_rect = egui::Rect::from_center_size(
+                egui::pos2(max_rect.center().x, max_rect.bottom() - 64.0 - 48.0),
+                egui::Vec2::new(200.0, 16.0),
             );
-            let center = rect.center();
-            let hovered = response.hovered();
-            let painter = ui.painter();
-            painter.circle_filled(
-                center,
-                32.0,
-                if hovered { theme.accent } else { theme.bg_active },
-            );
-            painter.circle_stroke(
-                center,
-                32.0,
-                egui::Stroke::new(1.5_f32, theme.border),
-            );
-            painter.text(
-                center,
+            ui.painter().text(
+                err_rect.center(),
                 egui::Align2::CENTER_CENTER,
-                "+",
-                egui::FontId::proportional(28.0),
-                theme.text_primary,
+                err,
+                egui::FontId::proportional(11.0),
+                theme.error,
             );
-            if response.hovered() {
-                ui.ctx().set_cursor_icon(egui::CursorIcon::PointingHand);
-            }
-            if response.clicked() {
-                if let Some(dir) = rfd::FileDialog::new().pick_folder() {
-                    self.start_library_scan(dir);
-                }
-            }
-
-            if let Some(err) = &self.scan_error {
-                ui.add_space(8.0);
-                ui.colored_label(theme.error, err);
-            }
-        });
+        }
     }
 
     /// Instrument screen: cover + full-width name at the top, then
@@ -1092,7 +1120,7 @@ impl DesktopApp {
         egui::Frame::none()
             .fill(theme.bg_panel)
             .stroke(egui::Stroke::new(1.0_f32, theme.border))
-            .rounding(8.0)
+            .rounding(10.0)
             .inner_margin(egui::Margin::same(16.0))
             .show(ui, |ui| {
                 ui.horizontal(|ui| {
@@ -1216,49 +1244,66 @@ impl DesktopApp {
         self.persistence.save(&state)
     }
 
-    /// Settings window content.
+    /// Settings window content: category column on the left, content on the right.
     fn show_settings_window(&mut self, ui: &mut egui::Ui) {
         let theme = self.theme.clone();
 
-        // Segmented tabs for settings
         ui.horizontal(|ui| {
-            for tab in [
-                SettingsTab::Appearance,
-                SettingsTab::Libraries,
-                SettingsTab::Audio,
-                SettingsTab::Midi,
-            ] {
-                let is_active = self.settings_tab == tab;
-                let bg = if is_active {
-                    theme.accent
-                } else {
-                    theme.bg_panel
-                };
-                egui::Frame::none()
-                    .fill(bg)
-                    .stroke(egui::Stroke::new(1.0_f32, theme.border))
-                    .rounding(6.0)
-                    .inner_margin(egui::Margin::same(8.0))
-                    .show(ui, |ui| {
+            // ── Left column: categories ──
+            egui::Frame::none()
+                .fill(theme.bg_panel)
+                .inner_margin(egui::Margin::same(8.0))
+                .show(ui, |ui| {
+                    ui.set_min_width(150.0);
+                    ui.set_max_width(150.0);
+                    ui.add_space(8.0);
+
+                    for tab in [
+                        SettingsTab::Appearance,
+                        SettingsTab::Libraries,
+                        SettingsTab::Audio,
+                        SettingsTab::Midi,
+                    ] {
+                        let is_active = self.settings_tab == tab;
+                        let btn_rect = ui.available_rect_before_wrap();
                         let response = ui.selectable_label(is_active, tab.label());
                         if response.clicked() {
                             self.settings_tab = tab;
                         }
-                    });
-                ui.add_space(6.0);
-            }
+
+                        // Highlight background for active category
+                        if is_active {
+                            ui.painter().rect_filled(
+                                btn_rect.shrink(4.0),
+                                6.0,
+                                theme.accent,
+                            );
+                        }
+
+                        ui.add_space(6.0);
+                    }
+
+                    ui.add_space(8.0);
+                });
+
+            ui.add_space(12.0);
+
+            // ── Right column: content ──
+            egui::Frame::none()
+                .fill(theme.bg_main)
+                .inner_margin(egui::Margin::same(16.0))
+                .show(ui, |ui| {
+                    ui.set_min_width(0.0);
+                    ui.set_max_width(f32::INFINITY);
+
+                    match self.settings_tab {
+                        SettingsTab::Appearance => self.show_settings_appearance(ui, &theme),
+                        SettingsTab::Libraries => self.show_settings_libraries(ui, &theme),
+                        SettingsTab::Audio => self.show_settings_audio(ui, &theme),
+                        SettingsTab::Midi => self.show_settings_midi(ui, &theme),
+                    }
+                });
         });
-
-        ui.add_space(12.0);
-        ui.separator();
-        ui.add_space(8.0);
-
-        match self.settings_tab {
-            SettingsTab::Appearance => self.show_settings_appearance(ui, &theme),
-            SettingsTab::Libraries => self.show_settings_libraries(ui, &theme),
-            SettingsTab::Audio => self.show_settings_audio(ui, &theme),
-            SettingsTab::Midi => self.show_settings_midi(ui, &theme),
-        }
     }
 
     fn show_settings_appearance(&mut self, ui: &mut egui::Ui, theme: &Theme) {
@@ -1399,7 +1444,13 @@ impl DesktopApp {
         }
 
         ui.add_space(12.0);
-        if ui.button("Conectar porta selecionada").clicked() {
+        let can_connect = !self.available_midi_ports.is_empty()
+            && self.selected_midi_port.is_some();
+        let connect_btn = ui.add_enabled(
+            can_connect,
+            egui::Button::new("Conectar porta selecionada"),
+        );
+        if connect_btn.clicked() {
             if let Some(port_name) = &self.selected_midi_port {
                 if let Some(idx) = self
                     .available_midi_ports
@@ -1419,33 +1470,24 @@ impl DesktopApp {
         ui.vertical(|ui| {
             ui.set_min_width(260.0);
             ui.set_max_width(260.0);
-
-            ui.label(
-                egui::RichText::new("Busca")
-                    .strong()
-                    .size(16.0)
-                    .color(theme.text_primary),
-            );
-            ui.separator();
-            ui.add_space(4.0);
+            ui.add_space(16.0);
 
             // Search bar
+            ui.label(
+                egui::RichText::new("Buscar bibliotecas...")
+                    .strong()
+                    .size(13.0)
+                    .color(theme.text_secondary),
+            );
+            ui.add_space(4.0);
             self.search_filter.show(ui, &theme);
 
-            ui.add_space(12.0);
-            ui.separator();
-            ui.add_space(4.0);
+            ui.add_space(16.0);
 
             // Collapsible filters
             egui::CollapsingHeader::new("Filtros")
                 .default_open(false)
                 .show(ui, |ui| {
-                    ui.label(
-                        egui::RichText::new("Tipo de arquivo")
-                            .strong()
-                            .size(13.0)
-                            .color(theme.text_secondary),
-                    );
                     ui.add_space(4.0);
 
                     let filters = [
@@ -1458,10 +1500,17 @@ impl DesktopApp {
                     for label in filters {
                         let state = self.filter_states.entry(label.to_string()).or_insert(false);
                         ui.horizontal(|ui| {
+                            ui.add_space(4.0);
                             ui.checkbox(state, label);
+                            ui.add_space(4.0);
                         });
+                        ui.add_space(4.0);
                     }
+
+                    ui.add_space(4.0);
                 });
+
+            ui.add_space(16.0);
         });
     }
 
