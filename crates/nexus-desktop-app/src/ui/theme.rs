@@ -147,12 +147,12 @@ impl DesignTokens {
 
     /// Cor de borda padrão.
     pub fn border_stroke(&self) -> Stroke {
-        Stroke::new(1.0, self.theme.border)
+        Stroke::new(1.0_f32, self.theme.border)
     }
 
     /// Cor de borda para elemento focado.
     pub fn focused_stroke(&self) -> Stroke {
-        Stroke::new(1.5, self.theme.border_focused)
+        Stroke::new(1.5_f32, self.theme.border_focused)
     }
 
     /// Cor da tecla dada a categoria.
@@ -260,7 +260,7 @@ impl Theme {
         style.visuals.extreme_bg_color = self.bg_main;
         style.visuals.faint_bg_color = self.bg_hover;
         style.visuals.selection.bg_fill = self.accent;
-        style.visuals.selection.stroke = Stroke::new(1.0, self.accent);
+        style.visuals.selection.stroke = Stroke::new(1.0_f32, self.accent);
         style.visuals.hyperlink_color = self.accent;
 
         // Cantos de 8 px em janelas e menus
@@ -276,16 +276,16 @@ impl Theme {
             &mut style.visuals.widgets.open,
         ] {
             widget.rounding = 8.0.into();
-            widget.bg_stroke = Stroke::new(1.0, self.border);
-            widget.fg_stroke = Stroke::new(1.0, self.text_primary);
+            widget.bg_stroke = Stroke::new(1.0_f32, self.border);
+            widget.fg_stroke = Stroke::new(1.0_f32, self.text_primary);
         }
         style.visuals.widgets.noninteractive.bg_fill = self.bg_panel;
-        style.visuals.widgets.noninteractive.fg_stroke = Stroke::new(1.0, self.text_secondary);
+        style.visuals.widgets.noninteractive.fg_stroke = Stroke::new(1.0_f32, self.text_secondary);
         style.visuals.widgets.inactive.bg_fill = self.bg_surface;
         style.visuals.widgets.hovered.bg_fill = self.bg_hover;
-        style.visuals.widgets.hovered.bg_stroke = Stroke::new(1.0, self.border_focused);
+        style.visuals.widgets.hovered.bg_stroke = Stroke::new(1.0_f32, self.border_focused);
         style.visuals.widgets.active.bg_fill = self.bg_active;
-        style.visuals.widgets.active.bg_stroke = Stroke::new(1.0, self.accent);
+        style.visuals.widgets.active.bg_stroke = Stroke::new(1.0_f32, self.accent);
 
         // Tipografia: mínimo 13 px
         style.text_styles = BTreeMap::from([
@@ -309,7 +309,7 @@ impl Theme {
 
     /// Traço de borda padrão.
     pub fn border_stroke(&self) -> Stroke {
-        Stroke::new(1.0, self.border)
+        Stroke::new(1.0_f32, self.border)
     }
 
     /// Traço de borda para elemento focado.
