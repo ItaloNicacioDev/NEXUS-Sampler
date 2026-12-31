@@ -192,16 +192,16 @@ impl Theme {
     pub fn dark() -> Self {
         Self {
             variant: ThemeVariant::Dark,
-            bg_main: Color32::from_rgb(0x14, 0x14, 0x16),   // #141416
-            bg_panel: Color32::from_rgb(0x1E, 0x1E, 0x22),  // #1E1E22
-            bg_active: Color32::from_rgb(0x2A, 0x2A, 0x31),
-            bg_hover: Color32::from_rgb(0x26, 0x26, 0x2C),
-            bg_surface: Color32::from_rgb(0x25, 0x25, 0x2A),
-            bg_surface_elevated: Color32::from_rgb(0x30, 0x30, 0x38),
-            border: Color32::from_rgb(0x2C, 0x2C, 0x32),    // #2C2C32
+            bg_main: Color32::from_rgb(0x12, 0x12, 0x14),   // #121214
+            bg_panel: Color32::from_rgb(0x1A, 0x1A, 0x1E),  // #1A1A1E
+            bg_active: Color32::from_rgb(0x22, 0x22, 0x28), // #222228
+            bg_hover: Color32::from_rgb(0x2A, 0x2A, 0x31),
+            bg_surface: Color32::from_rgb(0x1A, 0x1A, 0x1E),
+            bg_surface_elevated: Color32::from_rgb(0x22, 0x22, 0x28),
+            border: Color32::from_rgb(0x2A, 0x2A, 0x31),
             border_focused: Color32::from_rgb(0x4F, 0xA3, 0xFF),
-            text_primary: Color32::from_rgb(0xE8, 0xE8, 0xEA), // #E8E8EA
-            text_secondary: Color32::from_rgb(0xA0, 0xA0, 0xA8), // #A0A0A8
+            text_primary: Color32::from_rgb(0xED, 0xED, 0xF0), // #EDEDF0
+            text_secondary: Color32::from_rgb(0x9A, 0x9A, 0xA5), // #9A9AA5
             text_disabled: Color32::from_rgb(0x6A, 0x6A, 0x72),
             accent: Color32::from_rgb(0x4F, 0xA3, 0xFF),    // #4FA3FF
             accent_hover: Color32::from_rgb(0x74, 0xB5, 0xFF),
@@ -223,19 +223,19 @@ impl Theme {
     pub fn light() -> Self {
         Self {
             variant: ThemeVariant::Light,
-            bg_main: Color32::from_rgb(240, 240, 242),
-            bg_panel: Color32::from_rgb(225, 225, 228),
-            bg_active: Color32::from_rgb(200, 200, 205),
-            bg_hover: Color32::from_rgb(215, 215, 218),
-            bg_surface: Color32::from_rgb(210, 210, 213),
-            bg_surface_elevated: Color32::from_rgb(195, 195, 198),
-            border: Color32::from_rgb(160, 160, 165),
-            border_focused: Color32::from_rgb(60, 100, 160),
-            text_primary: Color32::from_rgb(40, 40, 45),
+            bg_main: Color32::from_rgb(250, 250, 252),
+            bg_panel: Color32::from_rgb(235, 235, 240),
+            bg_active: Color32::from_rgb(220, 220, 225),
+            bg_hover: Color32::from_rgb(210, 210, 215),
+            bg_surface: Color32::from_rgb(235, 235, 240),
+            bg_surface_elevated: Color32::from_rgb(220, 220, 225),
+            border: Color32::from_rgb(200, 200, 205),
+            border_focused: Color32::from_rgb(0x4F, 0xA3, 0xFF),
+            text_primary: Color32::from_rgb(30, 30, 35),
             text_secondary: Color32::from_rgb(100, 100, 105),
-            text_disabled: Color32::from_rgb(150, 150, 155),
-            accent: Color32::from_rgb(60, 100, 160),
-            accent_hover: Color32::from_rgb(40, 80, 130),
+            text_disabled: Color32::from_rgb(160, 160, 165),
+            accent: Color32::from_rgb(0x4F, 0xA3, 0xFF),
+            accent_hover: Color32::from_rgb(0x3C, 0x8A, 0xD9),
             success: Color32::from_rgb(60, 140, 80),
             warning: Color32::from_rgb(180, 130, 40),
             error: Color32::from_rgb(180, 60, 60),
@@ -337,7 +337,7 @@ impl Default for BorderRadius {
             sm: 2.0,
             md: 4.0,
             lg: 6.0,
-            xl: 8.0,
+            xl: 10.0,
         }
     }
 }
