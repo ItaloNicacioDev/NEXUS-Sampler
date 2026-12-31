@@ -69,9 +69,11 @@ pub struct DesktopApp {
     sidebar_open: bool,
 
     // Biblioteca / scan state
-    app_tab: AppTab,
     library_scan_service: LibraryScanService,
     scan_error: Option<String>,
+
+    // Instrument selected to play (Play tab)
+    selected_instrument_id: Option<String>,
 
     // Main tab components
     instrument_view: InstrumentView,
@@ -122,9 +124,10 @@ impl DesktopApp {
 
             sidebar_open: true,
 
-            app_tab: AppTab::default(),
             library_scan_service: LibraryScanService::new(),
             scan_error: None,
+
+            selected_instrument_id: None,
 
             instrument_view: InstrumentView::new(),
             articulation_view: ArticulationView::new(),
@@ -500,12 +503,11 @@ impl eframe::App for DesktopApp {
             }
         }
 
-        // Top header bar (40px): logo, Arquivo, tema
+        // Top header bar (40px): logo, tabs (center), theme (right)
         egui::TopBottomPanel::top("header_bar").show(ctx, |ui| {
+            ui.set_min_height(40.0);
+            ui.set_max_height(40.0);
             ui.horizontal(|ui| {
-                ui.set_min_height(40.0);
-                ui.set_max_height(40.0);
-
                 // NEXUS logo
                 ui.heading(
                     egui::RichText::new("NEXUS")
@@ -513,14 +515,12 @@ impl eframe::App for DesktopApp {
                         .size(20.0)
                         .color(self.theme.accent),
                 );
-                ui.add_space(8.0);
-                ui.separator();
-                ui.add_space(8.0);
+                ui.add_space(12.0);
 
-                // Menu items
-                if ui.button("Arquivo").clicked() {
-                    // File menu
-                }
+                // Tabs centered in the header
+                ui.with_layout(egui::Layout::left_to_right(egui::Align::Center), |ui| {
+                    self.navigation.show_tab_bar(ui, &self.theme);
+                });
 
                 ui.with_layout(egui::Layout::right_to_left(egui::Align::Center), |ui| {
                     // Tema (clique alterna escuro/claro)
@@ -546,15 +546,11 @@ impl eframe::App for DesktopApp {
         // Main content area: Sidebar | Main Content
         egui::CentralPanel::default().show(ctx, |ui| {
             ui.horizontal(|ui| {
-                // Left sidebar (collapsible, 280px)
+                // Left sidebar: search + filters (collapsible)
                 if self.sidebar_open {
-                    ui.set_min_width(280.0);
-                    ui.set_max_width(280.0);
-                    if self.instrument_view.definition.is_some() {
-                        self.show_sidebar(ui);
-                    } else {
-                        self.show_biblioteca_sidebar(ui);
-                    }
+                    ui.set_min_width(260.0);
+                    ui.set_max_width(260.0);
+                    self.show_search_filters_sidebar(ui);
                     ui.separator();
                 }
 
@@ -563,10 +559,9 @@ impl eframe::App for DesktopApp {
                     ui.set_min_height(0.0);
                     ui.set_max_height(f32::INFINITY);
 
-                    if self.instrument_view.definition.is_some() {
-                        self.show_instrument_screen(ui);
-                    } else {
-                        self.show_empty_state(ui);
+                    match self.navigation.active_tab {
+                        AppTab::Play => self.show_play_tab(ui),
+                        AppTab::Biblioteca => self.show_biblioteca_tab(ui),
                     }
                 });
             });
@@ -854,6 +849,422 @@ impl DesktopApp {
             theme_variant: self.theme.variant.label().to_string(),
         };
         self.persistence.save(&state)
+    }
+
+    /// Left sidebar: search + filters, collapsible. Filters apply to the active tab.
+    fn show_search_filters_sidebar(&mut self, ui: &mut egui::Ui) {
+        let theme = self.theme.clone();
+
+        ui.vertical(|ui| {
+            ui.set_min_width(260.0);
+            ui.set_max_width(260.0);
+
+            ui.label(
+                egui::RichText::new("Busca")
+                    .strong()
+                    .size(16.0)
+                    .color(theme.text_primary),
+            );
+            ui.separator();
+            ui.add_space(4.0);
+
+            // Search bar
+            self.search_filter.show(ui, &theme);
+
+            ui.add_space(12.0);
+            ui.separator();
+            ui.add_space(4.0);
+
+            // Collapsible filters
+            egui::CollapsingHeader::new("Filtros")
+                .default_open(false)
+                .show(ui, |ui| {
+                    ui.label(
+                        egui::RichText::new("Tipo de arquivo")
+                            .strong()
+                            .size(13.0)
+                            .color(theme.text_secondary),
+                    );
+                    ui.add_space(4.0);
+
+                    let filters = [
+                        ("WAV / AIFF / FLAC / OPUS", "audio"),
+                        ("SFZ", "sfz"),
+                        ("Kontakt (NKI/NKM/NCW/NICNT)", "kontakt"),
+                        ("EastWest (EWI)", "eastwest"),
+                        ("Decent Sampler (DSPRESET/DSLIBRARY)", "decent"),
+                    ];
+                    for (label, _key) in filters {
+                        ui.horizontal(|ui| {
+                            ui.checkbox(&mut false, label);
+                        });
+                    }
+                });
+        });
+    }
+
+    /// Play tab: shows playable instruments as cards with cover + name.
+    /// Click loads the instrument, opens its controls and activates the keyboard.
+    fn show_play_tab(&mut self, ui: &mut egui::Ui) {
+        let theme = self.theme.clone();
+
+        // Header with back button when an instrument is selected
+        if self.selected_instrument_id.is_some() {
+            ui.horizontal(|ui| {
+                if ui.button("◀ Voltar").clicked() {
+                    self.selected_instrument_id = None;
+                }
+                ui.add_space(8.0);
+                ui.label(
+                    egui::RichText::new("Instruments")
+                        .strong()
+                        .size(16.0)
+                        .color(theme.text_primary),
+                );
+            });
+            ui.add_space(8.0);
+        }
+
+        // Collect playable instruments (clone data to avoid borrow conflicts)
+        let playable: Vec<(String, String, String, bool)> = self
+            .library_manager
+            .collection
+            .instruments
+            .iter()
+            .filter(|i| {
+                matches!(
+                    i.format.as_str(),
+                    "WAV" | "AIFF" | "AIF" | "FLAC" | "SFZ" | "DSPRESET" |
+                    "NKI" | "NKM" | "NKC" | "NKX" | "NCW" | "NICNT" |
+                    "EWI" | "OPUS"
+                )
+            })
+            .map(|i| {
+                (
+                    i.id.clone(),
+                    i.name.clone(),
+                    i.format.clone(),
+                    self.selected_instrument_id.as_ref() == Some(&i.id),
+                )
+            })
+            .collect();
+
+        if playable.is_empty() {
+            ui.vertical_centered(|ui| {
+                ui.add_space(60.0);
+                ui.label(
+                    egui::RichText::new("Nenhum instrumento disponível")
+                        .color(theme.text_secondary),
+                );
+                ui.add_space(8.0);
+                ui.label(
+                    egui::RichText::new("Adicione uma biblioteca na aba Biblioteca")
+                        .color(theme.text_disabled)
+                        .small(),
+                );
+            });
+            return;
+        }
+
+        // Grid of instrument cards (4 columns)
+        egui::Grid::new("play_instrument_grid")
+            .num_columns(4)
+            .spacing([12.0, 12.0])
+            .show(ui, |ui| {
+                for (id, name, format, is_selected) in &playable {
+                    // Draw card frame
+                    egui::Frame::none()
+                        .fill(if *is_selected {
+                            theme.bg_active
+                        } else {
+                            theme.bg_panel
+                        })
+                        .stroke(egui::Stroke::new(
+                            1.0_f32,
+                            if *is_selected {
+                                theme.accent
+                            } else {
+                                theme.border
+                            },
+                        ))
+                        .rounding(8.0)
+                        .inner_margin(egui::Margin::same(8.0))
+                        .show(ui, |ui| {
+                            ui.set_min_size(egui::Vec2::new(110.0, 140.0));
+
+                            // Cover area
+                            let cover_size = 64.0;
+                            let cover_rect = egui::Rect::from_center_size(
+                                egui::pos2(ui.cursor().min.x + cover_size / 2.0, ui.cursor().min.y + cover_size / 2.0 + 8.0),
+                                egui::Vec2::splat(cover_size),
+                            );
+                            ui.painter().rect_filled(cover_rect, 6.0, theme.bg_surface);
+                            ui.painter().rect_stroke(
+                                cover_rect,
+                                6.0,
+                                egui::Stroke::new(1.0_f32, theme.border),
+                            );
+                            let icon = match format.as_str() {
+                                "SFZ" => "SFZ",
+                                "NKI" | "NKM" | "NKC" | "NKX" | "NCW" | "NICNT" => "K",
+                                "EWI" | "OPUS" => "EW",
+                                "DSPRESET" | "DSLIBRARY" => "DS",
+                                _ => "S",
+                            };
+                            ui.painter().text(
+                                cover_rect.center(),
+                                egui::Align2::CENTER_CENTER,
+                                icon,
+                                egui::FontId::proportional(14.0),
+                                theme.text_secondary,
+                            );
+
+                            ui.add_space(8.0);
+
+                            // Name
+                            ui.label(
+                                egui::RichText::new(name)
+                                    .strong()
+                                    .size(13.0)
+                                    .color(theme.text_primary),
+                            );
+                        });
+
+                    let card_rect = ui.available_rect_before_wrap();
+                    let response = ui.interact(
+                        card_rect,
+                        ui.id().with("inst_card"),
+                        egui::Sense::click(),
+                    );
+                    if response.clicked() {
+                        self.selected_instrument_id = Some(id.clone());
+                        self.load_instrument_by_id(id);
+                    }
+                    ui.end_row();
+                }
+            });
+    }
+
+    /// Biblioteca tab: sections per format, collapsible, with count.
+    /// "+" circular button centered at the bottom, above the keyboard.
+    fn show_biblioteca_tab(&mut self, ui: &mut egui::Ui) {
+        let theme = self.theme.clone();
+
+        // Collect instruments by format (clone data to avoid borrow conflicts)
+        let all_instruments: Vec<(String, String, String)> = self
+            .library_manager
+            .collection
+            .instruments
+            .iter()
+            .map(|i| (i.id.clone(), i.name.clone(), i.format.clone()))
+            .collect();
+
+        let kontakt: Vec<(String, String, String)> = all_instruments
+            .iter()
+            .filter(|(_, _, f)| matches!(f.as_str(), "NKI" | "NKM" | "NKC" | "NKX" | "NCW" | "NICNT"))
+            .cloned()
+            .collect();
+        let eastwest: Vec<(String, String, String)> = all_instruments
+            .iter()
+            .filter(|(_, _, f)| f.as_str() == "EWI")
+            .cloned()
+            .collect();
+        let sforzando: Vec<(String, String, String)> = all_instruments
+            .iter()
+            .filter(|(_, _, f)| f.as_str() == "SFZ")
+            .cloned()
+            .collect();
+        let decent: Vec<(String, String, String)> = all_instruments
+            .iter()
+            .filter(|(_, _, f)| matches!(f.as_str(), "DSPRESET" | "DSLIBRARY"))
+            .cloned()
+            .collect();
+        let outros: Vec<(String, String, String)> = all_instruments
+            .iter()
+            .filter(|(_, _, f)| {
+                matches!(f.as_str(), "WAV" | "AIF" | "AIFF" | "FLAC" | "OPUS")
+                    && !kontakt.iter().any(|(id, _, _)| id == f.as_str())
+                    && !eastwest.iter().any(|(id, _, _)| id == f.as_str())
+                    && !sforzando.iter().any(|(id, _, _)| id == f.as_str())
+                    && !decent.iter().any(|(id, _, _)| id == f.as_str())
+            })
+            .cloned()
+            .collect();
+
+        // Fix: outros filter should compare against ids, not formats. Rebuild correctly.
+        let kontakt_ids: Vec<&String> = kontakt.iter().map(|(id, _, _)| id).collect();
+        let eastwest_ids: Vec<&String> = eastwest.iter().map(|(id, _, _)| id).collect();
+        let sforzando_ids: Vec<&String> = sforzando.iter().map(|(id, _, _)| id).collect();
+        let decent_ids: Vec<&String> = decent.iter().map(|(id, _, _)| id).collect();
+        let outros: Vec<(String, String, String)> = all_instruments
+            .iter()
+            .filter(|(id, _, f)| {
+                matches!(f.as_str(), "WAV" | "AIF" | "AIFF" | "FLAC" | "OPUS")
+                    && !kontakt_ids.iter().any(|kid| kid.as_str() == id.as_str())
+                    && !eastwest_ids.iter().any(|eid| eid.as_str() == id.as_str())
+                    && !sforzando_ids.iter().any(|sid| sid.as_str() == id.as_str())
+                    && !decent_ids.iter().any(|did| did.as_str() == id.as_str())
+            })
+            .cloned()
+            .collect();
+
+        let sections: Vec<(&str, Vec<(String, String, String)>)> = vec![
+            ("Kontakt", kontakt),
+            ("EastWest Sounds", eastwest),
+            ("Sforzando", sforzando),
+            ("Decent Sampler", decent),
+            ("Outros", outros),
+        ];
+
+        for (title, items) in sections {
+            if items.is_empty() {
+                continue;
+            }
+            egui::CollapsingHeader::new(format!("{} ({})", title, items.len()))
+                .default_open(true)
+                .show(ui, |ui| {
+                    // Grid of cards inside the section
+                    egui::Grid::new(format!("bib_grid_{}", title))
+                        .num_columns(4)
+                        .spacing([8.0, 8.0])
+                        .show(ui, |ui| {
+                            for (id, name, format) in &items {
+                                let is_selected = self.selected_instrument_id.as_ref() == Some(id);
+
+                                egui::Frame::none()
+                                    .fill(if is_selected {
+                                        theme.bg_active
+                                    } else {
+                                        theme.bg_panel
+                                    })
+                                    .stroke(egui::Stroke::new(
+                                        1.0_f32,
+                                        if is_selected {
+                                            theme.accent
+                                        } else {
+                                            theme.border
+                                        },
+                                    ))
+                                    .rounding(6.0)
+                                    .inner_margin(egui::Margin::same(6.0))
+                                    .show(ui, |ui| {
+                                        ui.set_min_size(egui::Vec2::new(80.0, 96.0));
+
+                                        let cover_size = 48.0;
+                                        let cover_rect = egui::Rect::from_center_size(
+                                            egui::pos2(
+                                                ui.cursor().min.x + cover_size / 2.0,
+                                                ui.cursor().min.y + cover_size / 2.0 + 6.0,
+                                            ),
+                                            egui::Vec2::splat(cover_size),
+                                        );
+                                        ui.painter().rect_filled(cover_rect, 6.0, theme.bg_surface);
+                                        ui.painter().rect_stroke(
+                                            cover_rect,
+                                            6.0,
+                                            egui::Stroke::new(1.0_f32, theme.border),
+                                        );
+                                        let icon = match format.as_str() {
+                                            "SFZ" => "SFZ",
+                                            "NKI" | "NKM" | "NKC" | "NKX" | "NCW" | "NICNT" => "K",
+                                            "EWI" | "OPUS" => "EW",
+                                            "DSPRESET" | "DSLIBRARY" => "DS",
+                                            _ => "S",
+                                        };
+                                        ui.painter().text(
+                                            cover_rect.center(),
+                                            egui::Align2::CENTER_CENTER,
+                                            icon,
+                                            egui::FontId::proportional(12.0),
+                                            theme.text_secondary,
+                                        );
+
+                                        ui.add_space(6.0);
+                                        ui.label(
+                                            egui::RichText::new(name)
+                                                .strong()
+                                                .size(12.0)
+                                                .color(theme.text_primary),
+                                        );
+                                    });
+
+                                let card_rect = ui.available_rect_before_wrap();
+                                let response = ui.interact(
+                                    card_rect,
+                                    ui.id().with("bib_card"),
+                                    egui::Sense::click(),
+                                );
+                                if response.clicked() {
+                                    self.selected_instrument_id = Some(id.clone());
+                                    self.load_instrument_by_id(id);
+                                }
+                                ui.end_row();
+                            }
+                        });
+                });
+        }
+
+        if self.library_manager.collection.instruments.is_empty() {
+            ui.add_space(40.0);
+            ui.label(
+                egui::RichText::new("Nenhuma biblioteca ainda")
+                    .color(theme.text_secondary),
+            );
+            ui.add_space(8.0);
+            ui.label(
+                egui::RichText::new("Clique em \u{2795} para adicionar uma pasta de instrumentos")
+                    .color(theme.text_disabled)
+                    .small(),
+            );
+        }
+
+        // Bottom-centered "+" button (above keyboard bar)
+        ui.with_layout(egui::Layout::bottom_up(egui::Align::Center), |ui| {
+            ui.label(
+                egui::RichText::new("Adicionar biblioteca")
+                    .color(theme.text_primary)
+                    .strong(),
+            );
+            ui.add_space(12.0);
+
+            let (rect, response) = ui.allocate_exact_size(
+                [72.0, 72.0].into(),
+                egui::Sense::click(),
+            );
+            let center = rect.center();
+            let hovered = response.hovered();
+            let painter = ui.painter();
+            painter.circle_filled(
+                center,
+                36.0,
+                if hovered { theme.accent } else { theme.bg_active },
+            );
+            painter.circle_stroke(
+                center,
+                36.0,
+                egui::Stroke::new(1.5_f32, theme.border),
+            );
+            painter.text(
+                center,
+                egui::Align2::CENTER_CENTER,
+                "+",
+                egui::FontId::proportional(32.0),
+                theme.text_primary,
+            );
+            if response.hovered() {
+                ui.ctx().set_cursor_icon(egui::CursorIcon::PointingHand);
+            }
+            if response.clicked() {
+                if let Some(dir) = rfd::FileDialog::new().pick_folder() {
+                    self.start_library_scan(dir);
+                }
+            }
+
+            if let Some(err) = &self.scan_error {
+                ui.add_space(8.0);
+                ui.colored_label(theme.error, err);
+            }
+        });
     }
 
     /// Sidebar: Instrumento, Busca, Biblioteca grid (3 columns).
