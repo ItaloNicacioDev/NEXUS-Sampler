@@ -7,7 +7,7 @@
 use crossbeam_channel::{Receiver, Sender};
 use nexus_core::{CoreResult, InstrumentDefinition, PlaybackParameters};
 use nexus_instrument_engine::{
-    FormatDetector, InstrumentEngine, InstrumentId, InstrumentLoadState,
+    FormatDetector, InstrumentEngine, InstrumentId,
 };
 use std::path::PathBuf;
 use std::sync::Arc;
