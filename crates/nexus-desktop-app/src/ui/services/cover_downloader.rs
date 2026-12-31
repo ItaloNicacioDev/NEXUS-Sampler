@@ -78,7 +78,8 @@ impl CoverDownloader {
 
     /// Verifica se já existe uma capa válida para a biblioteca.
     pub fn has_cover(&self, library_id: &str) -> bool {
-        self.manifest()
+        let manifest = self.manifest();
+        manifest
             .get(library_id)
             .map(|e| e.validation_state == CoverValidationState::Valid)
             .unwrap_or(false)
@@ -86,7 +87,8 @@ impl CoverDownloader {
 
     /// Retorna o caminho local da capa, se houver uma válida.
     pub fn local_path(&self, library_id: &str) -> Option<&Path> {
-        self.manifest()
+        let manifest = self.manifest();
+        manifest
             .get(library_id)
             .filter(|e| e.validation_state == CoverValidationState::Valid)
             .map(|e| e.local_path.as_path())
@@ -263,7 +265,7 @@ impl CoverDownloader {
         if let Some(path) = self.local_path(library_id) {
             let _ = std::fs::remove_file(path);
         }
-        self.manifest_store.remove_entry(library_id);
+        let _ = self.manifest_store.remove_entry(library_id);
         Ok(())
     }
 
