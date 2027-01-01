@@ -303,7 +303,10 @@ pub fn execute_command(
                 let mut engine = state.instrument_engine.lock().unwrap();
                 let inst_id = engine.register_instrument(def_result.clone());
                 if let Err(e) = engine.map_instrument_zones(inst_id) {
-                    return commands::to_json_response_err(format!("Falha ao mapear zonas: {}", e));
+                    return commands::to_json_response_err(format!(
+                        "Falha ao mapear zonas: {}",
+                        e
+                    ));
                 }
 
                 // Atualizar instrumento ativo (lock breve)
@@ -450,29 +453,49 @@ pub fn run() {
                                 );
 
                                 if build_dir.exists() {
-                                    // Mapear host virtual para pasta do build
-                                    let _ = webview_host.webview().set_virtual_host_name_to_folder_mapping(
-                                        "nexus.local",
-                                        build_dir.to_string_lossy().as_ref(),
-                                        windows_webview::HostResourceAccessKind::Allow,
-                                    );
-
-                                    info!("Navegando para http://nexus.local/index.html");
-                                    let _ = webview_host.webview().navigate("http://nexus.local/index.html");
-
-                                    // Teste diagnóstico: navegar para HTML simples para verificar se WebView2 renderiza
-                                    let test_webview = webview_host.webview().clone();
-                                    let _ = test_webview.execute_script(
-                                        "document.body ? document.body.innerHTML.substring(0, 200) : 'no body';",
-                                        |result| {
-                                            info!("JS body result: {:?}", result);
-                                        },
-                                    );
-                                } else {
-                                    error!("Pasta de build não encontrada: {:?}", build_dir);
-                                    let _ = webview_host.webview().navigate_to_string(
-                                        "<html><body><h1>NEXUS Sampler</h1><p>Frontend não compilado. Execute npm run build no frontend/.</p></body></html>"
-                                    );
+                                    // Ler o index.html para diagnóstico
+                                    let index_path = build_dir.join("index.html");
+                                    if index_path.exists() {
+                                        info!(
+                                            "index.html encontrado em: {:?}",
+                                            index_path
+                                        );
+                                        match std::fs::read_to_string(&index_path) {
+                                            Ok(html_content) => {
+                                                info!(
+                                                    "index.html lido com sucesso: {} bytes",
+                                                    html_content.len()
+                                                );
+                                                // Injetar diagnóstico de JavaScript no HTML
+                                                let diagnostic_html = format!(
+                                                    "<!DOCTYPE html><html lang=\"pt-BR\"><head><meta charset=\"utf-8\"><meta name=\"viewport\" content=\"width=device-width, initial-scale=1.0\"><title>NEXUS Sampler</title></head><body><div id=\"app\"></div><script>{}</script></body></html>",
+                                                    html_content
+                                                );
+                                                // Tentar navegar para o HTML injetado
+                                                let _ = webview_host
+                                                    .webview()
+                                                    .navigate_to_string(&diagnostic_html);
+                                                info!("HTML injetado via navigate_to_string");
+                                            }
+                                            Err(e) => {
+                                                error!(
+                                                    "Falha ao ler index.html: {}",
+                                                    e
+                                                );
+                                                let _ = webview_host.webview().navigate_to_string(
+                                                    "<html><body><h1>NEXUS Sampler</h1><p>Erro ao ler index.html.</p></body></html>"
+                                                );
+                                            }
+                                        }
+                                    } else {
+                                        error!(
+                                            "index.html não encontrado em: {:?}",
+                                            index_path
+                                        );
+                                        let _ = webview_host.webview().navigate_to_string(
+                                            "<html><body><h1>NEXUS Sampler</h1><p>Frontend não compilado. Execute npm run build no frontend/.</p></body></html>"
+                                        );
+                                    }
                                 }
 
                                 let webview = webview_host.webview().clone();
@@ -605,7 +628,12 @@ fn hwnd_client_size(hwnd: HWND) -> (i32, i32) {
     }
 }
 
-unsafe extern "system" fn wndproc(hwnd: HWND, msg: u32, wparam: WPARAM, lparam: LPARAM) -> LRESULT {
+unsafe extern "system" fn wndproc(
+    hwnd: HWND,
+    msg: u32,
+    wparam: WPARAM,
+    lparam: LPARAM,
+) -> LRESULT {
     match msg {
         WM_DESTROY => {
             PostQuitMessage(0);
