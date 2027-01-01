@@ -1,9 +1,7 @@
 {
   "$schema": "https://api.tauri.app/xsd/json",
-  "package": {
-    "productName": "NEXUS Sampler",
-    "version": "0.1.0"
-  },
+  "productName": "NEXUS Sampler",
+  "version": "0.1.0",
   "build": {
     "beforeDevCommand": "npm run dev",
     "beforeBuildCommand": "npm run build",
@@ -28,7 +26,6 @@
     },
     "bundle": {
       "active": true,
-      "identifier": "com.nexus-sampler.app",
       "targets": "all",
       "icon": [
         "icons/32x32.png",
