@@ -148,7 +148,7 @@ impl InstrumentLoaderService {
                             | nexus_instrument_engine::FormatType::Flac,
                         ) => {
                             let mut reader = UniversalReader::open(&path_str)?;
-                            let metadata = reader.read_metadata()?;
+                            let _metadata = reader.read_metadata()?;
                             let name = path_clone
                                 .file_name()
                                 .and_then(|n| n.to_str())
