@@ -5,8 +5,7 @@
 // Biblioteca, Browser e Play. Nenhum dado simulado é usado em produção.
 // O adaptador concreto (Tauri ou WebView2) é injetado via initInstrumentService().
 
-import type { LibraryInfo, InstrumentInfo } from '../services/libraryService';
-import type { InstrumentDefinition } from '../services/models';
+import type { LibraryInfo, InstrumentInfo, InstrumentDefinition } from '../services/libraryService';
 
 // --------------------------------------------------------------------------
 // Tipos de estado
