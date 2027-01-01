@@ -83,9 +83,10 @@ fn test_requisicoes_concorrentes() {
         results.push(response);
     }
     for (i, response) in results.iter().enumerate() {
+        let expected_id = format!("req_{}", i);
         assert_eq!(
             response.get("requestId").and_then(|v| v.as_str()),
-            Some(&format!("req_{}", i))
+            Some(expected_id.as_str())
         );
         assert!(response.get("libraries").is_some());
     }
