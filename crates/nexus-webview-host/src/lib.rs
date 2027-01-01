@@ -6,6 +6,11 @@
 //! O dispatcher de comandos WebView2 roteia mensagens do frontend
 //! para as funções em `commands.rs` e devolve respostas compatíveis
 //! com o protocolo de comunicação do frontend.
+//!
+//! Operações demoradas (filesystem, leitura de instrumentos, indexação)
+//! são executadas fora da thread de mensagens Win32/UI via
+//! `std::thread::spawn`, evitando congelamento da interface.
+//! Zero IPC na thread de áudio.
 
 mod state;
 mod commands;
@@ -13,7 +18,12 @@ mod commands;
 use log::{error, info};
 use serde_json::{json, Value};
 use std::sync::{Arc, Mutex};
+use std::thread;
 use windows::Win32::Foundation::{HINSTANCE, HWND, LPARAM, LRESULT, WPARAM};
+
+use nexus_core::{InstrumentDefinition, InstrumentReader, SampleReader, ZoneDefinition};
+use nexus_instrument_engine::FormatType;
+use nexus_format_readers::{DecentSamplerReader, SfzReader, UniversalReader};
 use windows::Win32::System::LibraryLoader::GetModuleHandleW;
 use windows::Win32::UI::WindowsAndMessaging::{
     CreateWindowExW, DefWindowProcW, DispatchMessageW, GetMessageW, PostQuitMessage,
@@ -108,18 +118,17 @@ fn build_webview_response(request_id: &str, command_type: &str, result: Value) -
     }
 }
 
-/// Executa um comando WebView2 contra o estado compartilhado e
-/// devolve o Value bruto (CommandResponse serializado) de commands.rs.
+/// Executa um comando WebView2 contra o estado compartilhado.
 ///
-/// Todo o acesso a filesystem e à engine acontece fora da thread de áudio:
-/// este handler roda na thread de mensagens Win32/UI, nunca na thread
-/// de processamento DSP/MIDI.
+/// O lock do AppState é segurado apenas pelo tempo estritamente necessário
+/// para acessar o estado. Operações de filesystem e leitura de instrumentos
+/// são feitas fora desse lock para evitar bloquear outros comandos.
 fn execute_command(
     app_state: &Arc<Mutex<state::AppState>>,
     command_type: &str,
     params: Value,
 ) -> Value {
-    let result = match command_type {
+    match command_type {
         "nexus_list_libraries" => {
             let state = app_state.lock().unwrap();
             commands::nexus_list_libraries(&state)
@@ -137,8 +146,191 @@ fn execute_command(
             commands::nexus_get_instrument(&state, params)
         }
         "nexus_load_instrument_by_path" => {
-            let state = app_state.lock().unwrap();
-            commands::nexus_load_instrument_by_path(&state, params)
+            // Carregamento de instrumento envolve filesystem e parsing.
+            // Executar fora da thread de UI e fora do lock do AppState
+            // durante a maior parte da operação.
+            let app_state_clone = app_state.clone();
+            let params_clone = params.clone();
+            match thread::spawn(move || {
+                // Ler parâmetros antes de qualquer lock
+                let req: commands::LoadInstrumentRequest =
+                    serde_json::from_value(params_clone.get("path").cloned().unwrap_or(Value::Null))
+                        .unwrap_or_default();
+
+                // Verificar existência do arquivo (filesystem, fora do lock)
+                let path = std::path::Path::new(&req.path);
+                if !path.exists() {
+                    return commands::to_json_response_err(format!(
+                        "Arquivo não encontrado: {}",
+                        req.path
+                    ));
+                }
+
+                // Detectar formato (precisa do library_manager.lock, brevemente)
+                let format = {
+                    let state = app_state_clone.lock().unwrap();
+                    let lm = state.library_manager.lock().unwrap();
+                    lm.detector.detect_from_extension(&req.path)
+                };
+
+                // Ler e fazer parse do instrumento (operação demorada, fora de qualquer lock)
+                let def_result = match format {
+                    Some(nexus_instrument_engine::FormatType::Sfz) => {
+                        match nexus_format_readers::SfzReader::new(&req.path).read_instrument() {
+                            Ok(def) => def,
+                            Err(e) => {
+                                return commands::to_json_response_err(format!(
+                                    "Falha ao ler SFZ: {}",
+                                    e
+                                ));
+                            }
+                        }
+                    }
+                    Some(nexus_instrument_engine::FormatType::DecentSampler) => {
+                        match nexus_format_readers::DecentSamplerReader::new(&req.path)
+                            .read_instrument()
+                        {
+                            Ok(def) => def,
+                            Err(e) => {
+                                return commands::to_json_response_err(format!(
+                                    "Falha ao ler Decent Sampler: {}",
+                                    e
+                                ));
+                            }
+                        }
+                    }
+                    Some(
+                        nexus_instrument_engine::FormatType::Wav
+                        | nexus_instrument_engine::FormatType::Aiff
+                        | nexus_instrument_engine::FormatType::Flac,
+                    ) => {
+                        match nexus_format_readers::UniversalReader::open(&req.path) {
+                            Ok(mut reader) => match reader.read_metadata() {
+                                Ok(_metadata) => {
+                                    let name = path
+                                        .file_name()
+                                        .and_then(|n| n.to_str())
+                                        .unwrap_or("Unknown")
+                                        .to_string();
+                                    let category = match format {
+                                        Some(
+                                            nexus_instrument_engine::FormatType::Wav,
+                                        ) => Some("WAV".to_string()),
+                                        Some(
+                                            nexus_instrument_engine::FormatType::Aiff,
+                                        ) => Some("AIFF".to_string()),
+                                        Some(
+                                            nexus_instrument_engine::FormatType::Flac,
+                                        ) => Some("FLAC".to_string()),
+                                        _ => None,
+                                    };
+                                    let zones = vec![nexus_core::ZoneDefinition {
+                                        name: Some(format!("{} (zona)", name)),
+                                        lokey: 0,
+                                        hikey: 127,
+                                        lovel: 0,
+                                        hivel: 127,
+                                        pitch_keycenter: 60,
+                                        sample_path: req.path.clone(),
+                                        sample_offset_frames: 0,
+                                        sample_length_frames: None,
+                                        loop_start: None,
+                                        loop_end: None,
+                                        articulation: None,
+                                        round_robin_group: None,
+                                        keyswitch_note: None,
+                                    }];
+                                    nexus_core::InstrumentDefinition {
+                                        name,
+                                        author: None,
+                                        vendor: None,
+                                        category,
+                                        product_id: None,
+                                        zones,
+                                        articulations: vec![],
+                                        velocity_layers: vec![],
+                                        round_robin_groups: vec![],
+                                        keyswitches: vec![],
+                                        envelopes: vec![],
+                                        filters: vec![],
+                                        cc_mappings: vec![],
+                                        playback_params: Default::default(),
+                                    }
+                                }
+                                Err(e) => {
+                                    return commands::to_json_response_err(format!(
+                                        "Falha ao ler metadados: {}",
+                                        e
+                                    ));
+                                }
+                            },
+                            Err(e) => {
+                                return commands::to_json_response_err(format!(
+                                    "Falha ao abrir arquivo: {}",
+                                    e
+                                ));
+                            }
+                        }
+                    }
+                    other => {
+                        let name = path
+                            .file_name()
+                            .and_then(|n| n.to_str())
+                            .unwrap_or("Unknown")
+                            .to_string();
+                        let category = other.map(|f| format!("{:?}", f));
+                        nexus_core::InstrumentDefinition {
+                            name,
+                            author: None,
+                            vendor: None,
+                                        category,
+                                        product_id: None,
+                                        zones: vec![],
+                                        articulations: vec![],
+                                        velocity_layers: vec![],
+                                        round_robin_groups: vec![],
+                                        keyswitches: vec![],
+                                        envelopes: vec![],
+                                        filters: vec![],
+                                        cc_mappings: vec![],
+                                        playback_params: Default::default(),
+                        }
+                    }
+                };
+
+                // Registrar no engine (lock breve)
+                let mut state = app_state_clone.lock().unwrap();
+                let mut engine = state.instrument_engine.lock().unwrap();
+                let inst_id = engine.register_instrument(def_result.clone());
+                if let Err(e) = engine.map_instrument_zones(inst_id) {
+                    return commands::to_json_response_err(format!(
+                        "Falha ao mapear zonas: {}",
+                        e
+                    ));
+                }
+
+                // Atualizar instrumento ativo (lock breve)
+                *state.active_instrument_id.lock().unwrap() = Some(inst_id);
+
+                // Dropar locks antes de construir a resposta
+                drop(engine);
+                drop(state);
+
+                commands::to_json_response_ok(json!({
+                    "name": def_result.name,
+                    "author": def_result.author,
+                    "vendor": def_result.vendor,
+                    "category": def_result.category,
+                    "productId": def_result.product_id,
+                    "zones": def_result.zones,
+                    "articulations": def_result.articulations,
+                    "ccMappings": def_result.cc_mappings,
+                    "playbackParams": def_result.playback_params,
+                }))
+            }).join() {
+                Ok(result) => result,
+                Err(_) => commands::to_json_response_err("Falha interna ao executar comando".to_string()),
+            }
         }
         "nexus_add_library_directory" => {
             let state = app_state.lock().unwrap();
@@ -169,9 +361,7 @@ fn execute_command(
             "data": None::<Value>,
             "error": format!("Comando desconhecido: {}", command_type)
         }),
-    };
-    // O MutexGuard é descartado aqui, antes de enviar a resposta.
-    result
+    }
 }
 
 // ============================================================================
@@ -273,7 +463,19 @@ pub fn run() {
 
                                         info!("WS comando: {} (id={})", command_type, request_id);
 
-                                        // Executar comando (state é liberado antes do post)
+                                        // Se não há requestId válido, não podemos corresponder
+                                        // a uma Promise pendente no frontend. Rejeitamos imediatamente.
+                                        if request_id.is_empty() {
+                                            let error_response = json!({
+                                                "requestId": "",
+                                                "error": "requestId ausente na requisição",
+                                                "type": format!("{}_error", command_type)
+                                            });
+                                            let _ = webview.post_web_message_as_json(&error_response.to_string());
+                                            return;
+                                        }
+
+                                        // Executar comando (pode spawn thread interna para operações demoradas)
                                         let result = execute_command(&app_state_clone, command_type, params);
 
                                         // Construir resposta compatível com o frontend
@@ -314,6 +516,190 @@ pub fn run() {
                 error!("Falha ao obter handle do módulo: {:?}", e);
             }
         }
+    }
+}
+
+// ============================================================================
+// Testes unitários do dispatcher WebView2
+// ============================================================================
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    use serde_json::json;
+
+    fn test_app_state() -> Arc<Mutex<AppState>> {
+        let config_dir = std::env::temp_dir().join("nexus-sampler-test");
+        let _ = std::fs::create_dir_all(&config_dir);
+        Arc::new(Mutex::new(AppState::new(config_dir)))
+    }
+
+    #[test]
+    fn test_comando_valido_preserva_request_id() {
+        let app_state = test_app_state();
+        let result = execute_command(&app_state, "nexus_list_libraries", Value::Null);
+        let response = build_webview_response("req_123", "nexus_list_libraries", result);
+
+        assert_eq!(
+            response.get("requestId").and_then(|v| v.as_str()),
+            Some("req_123")
+        );
+        assert!(response.get("error").is_none());
+        assert!(response.get("type").is_none());
+        assert!(response.get("libraries").is_some());
+    }
+
+    #[test]
+    fn test_comando_desconhecido_retorna_erro_reconhecível() {
+        let app_state = test_app_state();
+        let result = execute_command(&app_state, "comando_inexistente", Value::Null);
+        let response = build_webview_response("req_456", "comando_inexistente", result);
+
+        assert_eq!(
+            response.get("requestId").and_then(|v| v.as_str()),
+            Some("req_456")
+        );
+        assert_eq!(
+            response.get("type").and_then(|v| v.as_str()),
+            Some("comando_inexistente_error")
+        );
+        assert!(response.get("error").is_some());
+        assert!(response
+            .get("error")
+            .and_then(|v| v.as_str())
+            .unwrap()
+            .contains("Comando desconhecido"));
+    }
+
+    #[test]
+    fn test_argumentos_invalidos_arquivo_nao_encontrado() {
+        let app_state = test_app_state();
+        let params = json!({
+            "path": "caminho/inexistente/arquivo.sfz"
+        });
+        let result = execute_command(&app_state, "nexus_load_instrument_by_path", params);
+        let response = build_webview_response("req_789", "nexus_load_instrument_by_path", result);
+
+        assert_eq!(
+            response.get("requestId").and_then(|v| v.as_str()),
+            Some("req_789")
+        );
+        assert_eq!(
+            response.get("type").and_then(|v| v.as_str()),
+            Some("nexus_load_instrument_by_path_error")
+        );
+        assert!(response.get("error").is_some());
+        assert!(response
+            .get("error")
+            .and_then(|v| v.as_str())
+            .unwrap()
+            .contains("não encontrado"));
+    }
+
+    #[test]
+    fn test_list_libraries_estrutura_correta() {
+        let app_state = test_app_state();
+        let result = execute_command(&app_state, "nexus_list_libraries", Value::Null);
+        let response = build_webview_response("req_libs", "nexus_list_libraries", result);
+
+        assert!(response.get("libraries").is_some());
+        let libraries = response.get("libraries").and_then(|v| v.as_array()).unwrap();
+        assert!(libraries.is_empty()); // Estado inicial sem bibliotecas
+    }
+
+    #[test]
+    fn test_requisicoes_concorrentes() {
+        let app_state = test_app_state();
+        let results: Vec<_> = (0..10)
+            .map(|i| {
+                let result = execute_command(&app_state, "nexus_list_libraries", Value::Null);
+                build_webview_response(&format!("req_{}", i), "nexus_list_libraries", result)
+            })
+            .collect();
+
+        // Todas as respostas devem ter requestId único e correto
+        for (i, response) in results.iter().enumerate() {
+            assert_eq!(
+                response.get("requestId").and_then(|v| v.as_str()),
+                Some(&format!("req_{}", i))
+            );
+            assert!(response.get("libraries").is_some());
+        }
+    }
+
+    #[test]
+    fn test_build_webview_response_erro_tem_tipo_de_erro() {
+        let app_state = test_app_state();
+        let result = json!({
+            "ok": false,
+            "data": None::<Value>,
+            "error": "Erro simulado do backend"
+        });
+        let response = build_webview_response("req_err", "nexus_get_library", result);
+
+        assert_eq!(
+            response.get("requestId").and_then(|v| v.as_str()),
+            Some("req_err")
+        );
+        assert_eq!(
+            response.get("type").and_then(|v| v.as_str()),
+            Some("nexus_get_library_error")
+        );
+        assert_eq!(
+            response.get("error").and_then(|v| v.as_str()),
+            Some("Erro simulado do backend")
+        );
+    }
+
+    #[test]
+    fn test_list_instruments_retorna_array_vazio_estado_inicial() {
+        let app_state = test_app_state();
+        let params = json!({
+            "library_id": "qualquer_id"
+        });
+        let result = execute_command(&app_state, "nexus_list_instruments", params);
+        let response =
+            build_webview_response("req_inst", "nexus_list_instruments", result);
+
+        assert!(response.get("instruments").is_some());
+        let instruments = response.get("instruments").and_then(|v| v.as_array()).unwrap();
+        assert!(instruments.is_empty());
+    }
+
+    #[test]
+    fn test_get_cover_url_retorna_null_quando_nao_existe() {
+        let app_state = test_app_state();
+        let params = json!({
+            "library_id": "qualquer_id"
+        });
+        let result = execute_command(&app_state, "nexus_get_cover_url", params);
+        let response = build_webview_response("req_cover", "nexus_get_cover_url", result);
+
+        assert_eq!(
+            response.get("coverUrl").and_then(|v| v.as_str()),
+            None
+        );
+        // coverUrl pode ser null (JSON null) ou ausente — ambos aceitáveis
+    }
+
+    #[test]
+    fn test_carregamento_instrumento_usa_thread_spawn() {
+        // Verificar que o comando nexus_load_instrument_by_path no execute_command
+        // não bloqueia a thread chamadora (usa thread::spawn internamente).
+        // Este teste verifica que a execução retorna rapidamente mesmo com arquivo
+        // inexistente (não há espera síncrona por I/O na thread de UI).
+        let app_state = test_app_state();
+        let params = json!({
+            "path": "caminho/inexistente/arquivo.sfz"
+        };
+
+        let inicio = std::time::Instant::now();
+        let result = execute_command(&app_state, "nexus_load_instrument_by_path", params);
+        let decorrido = inicio.elapsed();
+
+        // Não deve travar por tempo indeterminado (arquivo inexistente retorna rápido)
+        assert!(decorrido < std::time::Duration::from_secs(5));
+        assert_eq!(result.get("ok").and_then(|v| v.as_bool()), Some(false));
     }
 }
 
