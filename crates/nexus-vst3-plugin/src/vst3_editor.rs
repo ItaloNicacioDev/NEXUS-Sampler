@@ -12,7 +12,9 @@ use crate::vst3_ffi::{
     kResultOk, FUnknownVtbl, IEditController, IEditControllerVtbl, IPlugView, IPlugViewVtbl,
     IPluginBase, IPluginBaseVtbl, Tresult, Tribool,
 };
+use crate::webview2_host::WebView2HostState;
 use crate::PluginInstance;
+use log::info;
 use std::sync::atomic::Ordering;
 use std::sync::Arc;
 
@@ -90,6 +92,9 @@ pub struct Vst3Editor {
     height: f64,
     /// Theme for consistent visual styling
     theme: Theme,
+    /// Host WebView2 opcional que hospeda o frontend Svelte compartilhado.
+    /// Preservado separado do editor egui existente (que permanece como fallback).
+    webview2: Option<WebView2HostState>,
 }
 
 impl Vst3Editor {
@@ -100,6 +105,7 @@ impl Vst3Editor {
             width: 400.0,
             height: 300.0,
             theme: Theme::dark(),
+            webview2: None,
         }
     }
 
@@ -238,6 +244,12 @@ unsafe extern "C" fn editor_setSize(
     let editor = unsafe { &mut *(_this as *mut Vst3Editor) };
     editor.width = width;
     editor.height = height;
+    // Redimensiona o WebView2 (se ativo) para preencher o editor.
+    if let Some(ref webview2) = editor.webview2 {
+        if let Err(e) = webview2.resize(width as u32, height as u32) {
+            eprintln!("Falha ao redimensionar WebView2 no VST3: {e}");
+        }
+    }
     Tresult::from(crate::vst3_ffi::kResultOk)
 }
 
@@ -289,13 +301,34 @@ unsafe extern "C" fn editor_getPlatformType(_this: *mut std::ffi::c_void) -> i32
     0
 }
 
-/// IPlugView: handle platform-specific messages (e.g., HWND on Windows)
+/// IPlugView: handle platform-specific messages (e.g., HWND on Windows).
+/// O host DAW entrega o HWND parent da janela do editor aqui; usamos esse
+/// HWND para hospedar o WebView2 (frontend Svelte compartilhado).
 unsafe extern "C" fn editor_onPlatformMessage(
     _this: *mut std::ffi::c_void,
     _message: i32,
-    _param: *mut std::ffi::c_void,
+    param: *mut std::ffi::c_void,
     _result: *mut i32,
 ) -> Tresult {
+    let editor = unsafe { &mut *(_this as *mut Vst3Editor) };
+
+    // Se ainda não inicializamos o WebView2 e recebemos um HWND parent válido,
+    // criamos o host WebView2 nele.
+    if editor.webview2.is_none() && !param.is_null() {
+        let mut webview2 = WebView2HostState::new();
+        match webview2.init(param) {
+            Ok(()) => {
+                info!("WebView2 inicializado no editor VST3 com HWND pai {:?}", param);
+                // Redimensiona para o tamanho atual do editor, se conhecido.
+                let _ = webview2.resize(editor.width as u32, editor.height as u32);
+                editor.webview2 = Some(webview2);
+            }
+            Err(e) => {
+                eprintln!("Falha ao inicializar WebView2 no VST3: {e}");
+            }
+        }
+    }
+
     Tresult::from(crate::vst3_ffi::kResultOk)
 }
 
