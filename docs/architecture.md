@@ -39,9 +39,9 @@ O projeto segue o princípio de **não alegar suporte a formatos sem testes reai
 |--------|-----------|---------------|
 | Linguagem principal | Rust | Segurança de memória, desempenho, concorrência sem data races |
 | Áudio (standalone) | CPAL | Backend WASAPI/ASIO no Windows, maduro |
-| Plugin VST3/CLAP | NIH-plug | Framework maduro para VST3/CLAP em Rust, suporte a egui |
-| Interface (desktop) | egui | GUI imediato-mode, leve, dark theme nativo, sem Electron |
-| Interface (plugin) | nih_plug_egui | Adaptador oficial do NIH-plug para egui |
+| Plugin VST3/CLAP | Implementação custom (raw C exports) | Editor VST3 nativo sem NIH-plug; hospeda frontend Svelte via WebView2 (POC em andamento) |
+| Interface (desktop) | egui (atual, fallback) + Tauri 2 + Svelte 5 + TypeScript + Tailwind CSS (nova) | egui mantido como fallback durante a migração; nova UI compartilhada entre Standalone e VST3 |
+| Interface (plugin) | egui (atual, fallback) + WebView2 hospedando frontend Svelte (nova) | O mesmo frontend Svelte roda no Standalone (Tauri) e no VST3 (WebView2) |
 | DSP | fundsp + dasp | Bibliotecas maduras de processamento de sinal digital |
 | Decodificação de áudio | **Symphonia** (avaliado) + hound (fallback WAV) | Symphonia amplia suporte para WAV, AIFF, FLAC e outros; hound como fallback específico para WAV PCM |
 | Banco de dados local | rusqlite (SQLite, feature `bundled`) | Indexação de bibliotecas, metadados, persistência offline |
@@ -52,15 +52,16 @@ O projeto segue o princípio de **não alegar suporte a formatos sem testes reai
 | Comunicação lock-free | crossbeam-channel / atomic-float | Comunicação UI ⇄ áudio sem bloqueios |
 
 ### Crates não utilizados (por decisão de design)
-- **Electron / navegador embutido:** proibido (seção 8 do briefing)
-- **Serviços remotos / nuvem:** proibido (funcionamento 100% offline)
-- **JUCE / C++:** mantemos stack 100% Rust para consistência
+- **Electron:** proibido (peso excessivo, não é adequado para plugin VST3).
+- **Serviços remotos / nuvem:** proibido (funcionamento 100% offline).
+- **JUCE / C++:** mantemos stack 100% Rust para consistência.
+- **WebView2:** permitido apenas como hospedagem de frontend no editor VST3 (não é Electron; usa o WebView2 Runtime nativo do Windows). Não usado no standalone via Tauri (o Tauri já provê o WebView).
 
 ---
 
 ## 4. Arquitetura de Módulos (Consolidada)
 
-O projeto é um **Cargo workspace** com crates consolidados. A fragmentação foi reduzida de 17 para **12 crates**, evitando complexidade desnecessária sem perder modularidade.
+O projeto é um **Cargo workspace** com 16 crates (mais um crate de POC isolado). A modularidade preserva separação entre engine, formatos, library, MIDI, DSP, efeitos, roteamento, settings e diagnósticos.
 
 ```
 nexus-sampler/ (workspace root)
@@ -76,17 +77,40 @@ nexus-sampler/ (workspace root)
 │   ├── nexus-dsp-engine/        # Filtros, envelopes ADSR, LFOs, interpolação de samples
 │   ├── nexus-effects-engine/    # EQ, compressor, limiter, reverb, delay, chorus, flanger, phaser, distortion, saturation
 │   ├── nexus-routing-engine/    # Roteamento de áudio por instrumento, grupo, saída
-│   ├── nexus-desktop-app/       # Aplicativo desktop (egui) + backend CPAL
-│   ├── nexus-vst3-plugin/       # Plugin VST3/CLAP (NIH-plug) + interface egui
+│   ├── nexus-desktop-app/       # Aplicativo desktop (egui) + backend CPAL [fallback durante migração]
+│   ├── nexus-vst3-plugin/       # Plugin VST3/CLAP custom (raw C exports) + editor egui [fallback] + hospedagem WebView2 [nova UI]
 │   ├── nexus-settings/          # Persistência de configurações
-│   └── nexus-diagnostics/       # Profiling, health checks, testes de estabilidade, consumo de memória
+│   ├── nexus-diagnostics/       # Profiling, health checks, testes de estabilidade, consumo de memória
+│   ├── nexus-eastwest-compat/   # Compatibilidade EastWest (EWI)
+│   ├── nexus-instrument-engine/ # Engine de instrumentos, zonas, mapeamento
+│   └── nexus-poc-webview2/      # POC ISOLADO: hospedagem WebView2 em HWND (não parte do build de produção)
 └── docs/
     ├── architecture.md
     ├── compatibility-matrix.md
+    ├── communication-contract.md
     └── implementation-plan.md
 ```
 
-### Camada de Backend de Áudio
+### Nova Interface Compartilhada (Standalone + VST3)
+
+O NEXUS está em migração de uma interface baseada em **egui** (mantida como fallback) para uma **única interface compartilhada** entre o aplicativo Standalone e o plugin VST3, baseada em:
+
+- **Tauri 2** — hospedagem do frontend no Standalone.
+- **WebView2 (Windows)** — hospedagem do mesmo frontend dentro do editor VST3.
+- **Svelte 5 + TypeScript + Tailwind CSS** — frontend reativo, estilizado com design tokens centralizados.
+- **Canvas 2D/WebGL** — visualizações gráficas (waveform, spectrum, meters).
+
+**Princípios da nova UI:**
+- Uma única base de código Svelte consumida pelos dois ambientes, por meio de adaptadores de ambiente (`StandaloneTauriAdapter` e `VST3WebView2Adapter`).
+- O engine de áudio permanece em Rust, 100% independente do frontend; nada de áudio processado no JavaScript.
+- Comunicação separada por camada (definida em `docs/communication-contract.md`):
+  - **Comandos discretos** (carregar instrumento, bibliotecas, settings): via IPC (Tauri `invoke` / WebView2 `postMessage`), JSON tipado.
+  - **Parâmetros de áudio em tempo real**: `AtomicF32`/estruturas compartilhadas lock-free, nunca IPC na thread de áudio.
+  - **Eventos MIDI**: canal SPSC lock-free (`crossbeam-channel`).
+  - **Telemetria** (CPU, meters, spectrum, voices): ring buffer binário, leitura por polling do frontend.
+  - **Informações de instrumentos/bibliotecas/configurações**: via comando discreto.
+
+O `nexus-audio-engine` expõe uma trait ou API pura que recebe buffers de áudio (`&mut [f32]`) e eventos de controle (note on/off, CC, parâmetros) via canal lock-free. Nenhum backend de áudio está acoplado ao motor.
 
 ```
 ┌─────────────────────────────────────────┐
