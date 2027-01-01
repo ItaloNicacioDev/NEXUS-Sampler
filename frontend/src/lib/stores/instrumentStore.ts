@@ -19,6 +19,14 @@ export interface InstrumentLoadState {
   progress: number; // 0.0 a 1.0
 }
 
+export type BrowserProvider =
+  | 'samples'
+  | 'sfz'
+  | 'kontakt'
+  | 'eastwest'
+  | 'decent_sampler'
+  | null;
+
 export interface InstrumentState {
   activeInstrument: InstrumentInfo | null;
   activeDefinition: InstrumentDefinition | null;
@@ -26,6 +34,10 @@ export interface InstrumentState {
   libraries: LibraryInfo[];
   libraryLoading: boolean;
   libraryError: string | null;
+  // Navegação do Browser por provedor/format. Nenhum dado simulado.
+  browserProvider: BrowserProvider;
+  browserLoading: boolean;
+  browserError: string | null;
 }
 
 const initialState: InstrumentState = {
@@ -40,6 +52,9 @@ const initialState: InstrumentState = {
   libraries: [],
   libraryLoading: false,
   libraryError: null,
+  browserProvider: null,
+  browserLoading: false,
+  browserError: null,
 };
 
 // --------------------------------------------------------------------------
@@ -56,6 +71,10 @@ export const instrumentState = {
   get libraryLoading() { return state.libraryLoading; },
   get libraryError() { return state.libraryError; },
   get isLoaded() { return state.loadState.status === 'loaded' && !!state.activeInstrument; },
+  // Browser provider state
+  get browserProvider() { return state.browserProvider; },
+  get browserLoading() { return state.browserLoading; },
+  get browserError() { return state.browserError; },
 };
 
 // --------------------------------------------------------------------------
@@ -101,6 +120,18 @@ function setLibraryLoading(loading: boolean) {
 
 function setLibraryError(error: string | null) {
   state = { ...state, libraryError: error };
+}
+
+function setBrowserProvider(provider: BrowserProvider) {
+  state = { ...state, browserProvider: provider, browserError: null };
+}
+
+function setBrowserLoading(loading: boolean) {
+  state = { ...state, browserLoading: loading };
+}
+
+function setBrowserError(error: string | null) {
+  state = { ...state, browserError: error };
 }
 
 // --------------------------------------------------------------------------
@@ -169,4 +200,14 @@ export function getActiveDefinition(): InstrumentDefinition | null {
 /** Retorna o InstrumentInfo atual. */
 export function getActiveInstrument(): InstrumentInfo | null {
   return state.activeInstrument;
+}
+
+/** Seleciona um provedor no Browser. Corrige o problema de navegação presa em SFZ. */
+export function selectBrowserProvider(provider: BrowserProvider) {
+  setBrowserProvider(provider);
+}
+
+/** Verifica se um provedor está selecionado. */
+export function isBrowserProvider(provider: BrowserProvider) {
+  return state.browserProvider === provider;
 }
