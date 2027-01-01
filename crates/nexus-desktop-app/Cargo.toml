@@ -34,4 +34,4 @@ thiserror = { workspace = true }
 serde = { workspace = true, features = ["derive"] }
 serde_json = { workspace = true }
 # WebView2 host (usado pelo nexus-webview-host)
-nexus-webview-host = { path = "../nexus-webview-host" }
+nexus_webview_host = { path = "../nexus-webview-host" }
