@@ -36,6 +36,7 @@ export interface InstrumentState {
   libraryError: string | null;
   // Navegação do Browser por provedor/format. Nenhum dado simulado.
   browserProvider: BrowserProvider;
+  browserSelectedLibrary: LibraryInfo | null;
   browserLoading: boolean;
   browserError: string | null;
 }
@@ -53,6 +54,7 @@ const initialState: InstrumentState = {
   libraryLoading: false,
   libraryError: null,
   browserProvider: null,
+  browserSelectedLibrary: null,
   browserLoading: false,
   browserError: null,
 };
@@ -73,6 +75,7 @@ export const instrumentState = {
   get isLoaded() { return state.loadState.status === 'loaded' && !!state.activeInstrument; },
   // Browser provider state
   get browserProvider() { return state.browserProvider; },
+  get browserSelectedLibrary() { return state.browserSelectedLibrary; },
   get browserLoading() { return state.browserLoading; },
   get browserError() { return state.browserError; },
 };
@@ -123,7 +126,7 @@ function setLibraryError(error: string | null) {
 }
 
 function setBrowserProvider(provider: BrowserProvider) {
-  state = { ...state, browserProvider: provider, browserError: null };
+  state = { ...state, browserProvider: provider, browserSelectedLibrary: null, browserError: null };
 }
 
 function setBrowserLoading(loading: boolean) {
@@ -132,6 +135,10 @@ function setBrowserLoading(loading: boolean) {
 
 function setBrowserError(error: string | null) {
   state = { ...state, browserError: error };
+}
+
+function setBrowserSelectedLibrary(lib: LibraryInfo | null) {
+  state = { ...state, browserSelectedLibrary: lib };
 }
 
 // --------------------------------------------------------------------------
@@ -205,6 +212,11 @@ export function getActiveInstrument(): InstrumentInfo | null {
 /** Seleciona um provedor no Browser. Corrige o problema de navegação presa em SFZ. */
 export function selectBrowserProvider(provider: BrowserProvider) {
   setBrowserProvider(provider);
+}
+
+/** Seleciona uma biblioteca no contexto do Browser. */
+export function selectBrowserLibrary(lib: LibraryInfo | null) {
+  setBrowserSelectedLibrary(lib);
 }
 
 /** Verifica se um provedor está selecionado. */
