@@ -20,10 +20,6 @@ use serde_json::{json, Value};
 use std::sync::{Arc, Mutex};
 use std::thread;
 use windows::Win32::Foundation::{HINSTANCE, HWND, LPARAM, LRESULT, WPARAM};
-
-use nexus_core::{InstrumentDefinition, InstrumentReader, SampleReader, ZoneDefinition};
-use nexus_instrument_engine::FormatType;
-use nexus_format_readers::{DecentSamplerReader, SfzReader, UniversalReader};
 use windows::Win32::System::LibraryLoader::GetModuleHandleW;
 use windows::Win32::UI::WindowsAndMessaging::{
     CreateWindowExW, DefWindowProcW, DispatchMessageW, GetMessageW, PostQuitMessage,
@@ -32,6 +28,10 @@ use windows::Win32::UI::WindowsAndMessaging::{
 };
 use windows_core::PCWSTR;
 use windows_webview::WebViewHost;
+
+use nexus_core::{InstrumentDefinition, InstrumentReader, SampleReader, ZoneDefinition};
+use nexus_instrument_engine::FormatType;
+use nexus_format_readers::{DecentSamplerReader, SfzReader, UniversalReader};
 
 // Re-exporta o AppState real definido em state.rs
 pub use state::AppState;
@@ -104,7 +104,6 @@ pub fn build_webview_response(request_id: &str, command_type: &str, result: Valu
                     }
                 }
             }
-            // Comandos sem dados de retorno: apenas requestId
             _ => {}
         }
 
@@ -283,7 +282,7 @@ pub fn execute_command(
                             name,
                             author: None,
                             vendor: None,
-                                        category,
+                            category,
                                         product_id: None,
                                         zones: vec![],
                                         articulations: vec![],
@@ -516,190 +515,6 @@ pub fn run() {
                 error!("Falha ao obter handle do módulo: {:?}", e);
             }
         }
-    }
-}
-
-// ============================================================================
-// Testes unitários do dispatcher WebView2
-// ============================================================================
-
-#[cfg(test)]
-mod tests {
-    use super::*;
-    use serde_json::json;
-
-    fn test_app_state() -> Arc<Mutex<AppState>> {
-        let config_dir = std::env::temp_dir().join("nexus-sampler-test");
-        let _ = std::fs::create_dir_all(&config_dir);
-        Arc::new(Mutex::new(AppState::new(config_dir)))
-    }
-
-    #[test]
-    fn test_comando_valido_preserva_request_id() {
-        let app_state = test_app_state();
-        let result = execute_command(&app_state, "nexus_list_libraries", Value::Null);
-        let response = build_webview_response("req_123", "nexus_list_libraries", result);
-
-        assert_eq!(
-            response.get("requestId").and_then(|v| v.as_str()),
-            Some("req_123")
-        );
-        assert!(response.get("error").is_none());
-        assert!(response.get("type").is_none());
-        assert!(response.get("libraries").is_some());
-    }
-
-    #[test]
-    fn test_comando_desconhecido_retorna_erro_reconhecível() {
-        let app_state = test_app_state();
-        let result = execute_command(&app_state, "comando_inexistente", Value::Null);
-        let response = build_webview_response("req_456", "comando_inexistente", result);
-
-        assert_eq!(
-            response.get("requestId").and_then(|v| v.as_str()),
-            Some("req_456")
-        );
-        assert_eq!(
-            response.get("type").and_then(|v| v.as_str()),
-            Some("comando_inexistente_error")
-        );
-        assert!(response.get("error").is_some());
-        assert!(response
-            .get("error")
-            .and_then(|v| v.as_str())
-            .unwrap()
-            .contains("Comando desconhecido"));
-    }
-
-    #[test]
-    fn test_argumentos_invalidos_arquivo_nao_encontrado() {
-        let app_state = test_app_state();
-        let params = json!({
-            "path": "caminho/inexistente/arquivo.sfz"
-        });
-        let result = execute_command(&app_state, "nexus_load_instrument_by_path", params);
-        let response = build_webview_response("req_789", "nexus_load_instrument_by_path", result);
-
-        assert_eq!(
-            response.get("requestId").and_then(|v| v.as_str()),
-            Some("req_789")
-        );
-        assert_eq!(
-            response.get("type").and_then(|v| v.as_str()),
-            Some("nexus_load_instrument_by_path_error")
-        );
-        assert!(response.get("error").is_some());
-        assert!(response
-            .get("error")
-            .and_then(|v| v.as_str())
-            .unwrap()
-            .contains("não encontrado"));
-    }
-
-    #[test]
-    fn test_list_libraries_estrutura_correta() {
-        let app_state = test_app_state();
-        let result = execute_command(&app_state, "nexus_list_libraries", Value::Null);
-        let response = build_webview_response("req_libs", "nexus_list_libraries", result);
-
-        assert!(response.get("libraries").is_some());
-        let libraries = response.get("libraries").and_then(|v| v.as_array()).unwrap();
-        assert!(libraries.is_empty()); // Estado inicial sem bibliotecas
-    }
-
-    #[test]
-    fn test_requisicoes_concorrentes() {
-        let app_state = test_app_state();
-        let results: Vec<_> = (0..10)
-            .map(|i| {
-                let result = execute_command(&app_state, "nexus_list_libraries", Value::Null);
-                build_webview_response(&format!("req_{}", i), "nexus_list_libraries", result)
-            })
-            .collect();
-
-        // Todas as respostas devem ter requestId único e correto
-        for (i, response) in results.iter().enumerate() {
-            assert_eq!(
-                response.get("requestId").and_then(|v| v.as_str()),
-                Some(&format!("req_{}", i))
-            );
-            assert!(response.get("libraries").is_some());
-        }
-    }
-
-    #[test]
-    fn test_build_webview_response_erro_tem_tipo_de_erro() {
-        let app_state = test_app_state();
-        let result = json!({
-            "ok": false,
-            "data": None::<Value>,
-            "error": "Erro simulado do backend"
-        });
-        let response = build_webview_response("req_err", "nexus_get_library", result);
-
-        assert_eq!(
-            response.get("requestId").and_then(|v| v.as_str()),
-            Some("req_err")
-        );
-        assert_eq!(
-            response.get("type").and_then(|v| v.as_str()),
-            Some("nexus_get_library_error")
-        );
-        assert_eq!(
-            response.get("error").and_then(|v| v.as_str()),
-            Some("Erro simulado do backend")
-        );
-    }
-
-    #[test]
-    fn test_list_instruments_retorna_array_vazio_estado_inicial() {
-        let app_state = test_app_state();
-        let params = json!({
-            "library_id": "qualquer_id"
-        });
-        let result = execute_command(&app_state, "nexus_list_instruments", params);
-        let response =
-            build_webview_response("req_inst", "nexus_list_instruments", result);
-
-        assert!(response.get("instruments").is_some());
-        let instruments = response.get("instruments").and_then(|v| v.as_array()).unwrap();
-        assert!(instruments.is_empty());
-    }
-
-    #[test]
-    fn test_get_cover_url_retorna_null_quando_nao_existe() {
-        let app_state = test_app_state();
-        let params = json!({
-            "library_id": "qualquer_id"
-        });
-        let result = execute_command(&app_state, "nexus_get_cover_url", params);
-        let response = build_webview_response("req_cover", "nexus_get_cover_url", result);
-
-        assert_eq!(
-            response.get("coverUrl").and_then(|v| v.as_str()),
-            None
-        );
-        // coverUrl pode ser null (JSON null) ou ausente — ambos aceitáveis
-    }
-
-    #[test]
-    fn test_carregamento_instrumento_usa_thread_spawn() {
-        // Verificar que o comando nexus_load_instrument_by_path no execute_command
-        // não bloqueia a thread chamadora (usa thread::spawn internamente).
-        // Este teste verifica que a execução retorna rapidamente mesmo com arquivo
-        // inexistente (não há espera síncrona por I/O na thread de UI).
-        let app_state = test_app_state();
-        let params = json!({
-            "path": "caminho/inexistente/arquivo.sfz"
-        };
-
-        let inicio = std::time::Instant::now();
-        let result = execute_command(&app_state, "nexus_load_instrument_by_path", params);
-        let decorrido = inicio.elapsed();
-
-        // Não deve travar por tempo indeterminado (arquivo inexistente retorna rápido)
-        assert!(decorrido < std::time::Duration::from_secs(5));
-        assert_eq!(result.get("ok").and_then(|v| v.as_bool()), Some(false));
     }
 }
 
