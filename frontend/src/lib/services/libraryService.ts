@@ -7,6 +7,56 @@
 
 import type { Library, BrowserInstrument, Creator, Category } from './models';
 
+export interface ArticulationDefinitionRef {
+  name: string;
+  articulation_type?: string;
+  keyswitch_note?: number | null;
+  cc_number?: number | null;
+  cc_value?: number | null;
+}
+
+export interface InstrumentDefinition {
+  name: string;
+  author: string | null;
+  vendor: string | null;
+  category: string | null;
+  product_id: string | null;
+  zones: Array<{
+    name: string | null;
+    lokey: number;
+    hikey: number;
+    lovel: number;
+    hivel: number;
+    pitch_keycenter: number;
+    sample_path: string;
+    sample_offset_frames: number;
+    sample_length_frames: number | null;
+    loop_start: number | null;
+    loop_end: number | null;
+    articulation: string | null;
+    round_robin_group: string | null;
+    keyswitch_note: number | null;
+  }>;
+  articulations: ArticulationDefinitionRef[];
+  cc_mappings: Array<{
+    cc_number: number;
+    parameter_name: string;
+    min_value: number;
+    max_value: number;
+  }>;
+  playback_params: {
+    polyphony: number;
+    glide_secs: number;
+    glide_enabled: boolean;
+    unison_voices: number;
+    unison_detune: number;
+    pan: number;
+    volume: number;
+    transpose: number;
+    tune: number;
+  };
+}
+
 export interface LibraryInfo {
   id: string;
   name: string;
@@ -47,6 +97,9 @@ export interface LibraryService {
   removeLibrary(id: string): Promise<void>;
   rescanLibrary(id: string): Promise<void>;
   searchInstruments(query: string): Promise<InstrumentInfo[]>;
+
+  // Carregamento de instrumento (definição completa para o engine)
+  loadInstrumentByPath(path: string): Promise<InstrumentDefinition>;
 
   // Capas
   getCoverUrl(libraryId: string): Promise<string | null>;
