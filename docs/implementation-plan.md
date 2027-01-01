@@ -11,13 +11,14 @@
 | Fase | Objetivo | Entregas Principais |
 |------|----------|---------------------|
 | 0 | Pesquisa e planejamento | Arquitetura, matriz de compatibilidade, plano (este documento) |
-| 1 | Fundação | Workspace consolidado (12 crates), motor de áudio agnóstico, Symphonia/hound, WAV, MIDI, streaming/cache desde o início, primeiro instrumento |
+| 1 | Fundação | Workspace (16 crates), motor de áudio agnóstico, Symphonia/hound, WAV, MIDI, streaming/cache desde o início, primeiro instrumento |
 | 2 | Sampler | Mapeamento, velocity layers, round robin, articulações, multitimbralidade, streaming de samples, polifonia |
 | 3 | Formatos | SFZ, SF2, preparação para NKI/NKM/NCW, testes com bibliotecas legítimas |
 | 4 | Library Manager | Indexação SQLite, organização, favoritos, coleções, persistência, gerenciamento de memória |
 | 5 | Recursos profissionais | Efeitos, mixer, roteamento, modulação, automação |
-| 6 | Integração DAW | Plugin VST3 (NIH-plug), Ableton Live, múltiplas saídas |
+| 6 | Integração DAW | Plugin VST3 (implementação custom, raw C exports — não NIH-plug), Ableton Live, múltiplas saídas |
 | 7 | Otimização | Profiling, testes de estresse, latência, estabilidade, memória, simultaneidade |
+| 8 | Migração da interface | POC WebView2 no VST3, contrato de comunicação, UI compartilhada Tauri 2 + Svelte 5 + TypeScript + Tailwind CSS (Standalone + VST3) |
 
 ---
 
@@ -331,6 +332,48 @@
 - [ ] Nenhum travamento em teste de 4 horas.
 - [ ] Memória estável (não há vazamento crescendo com o tempo).
 - [ ] Nenhum xrun em teste de simultaneidade com 128+ vozes.
+
+---
+
+## Fase 8 — Migração da Interface (Standalone + VST3)
+
+**Objetivo:** Substituir progressivamente a interface egui por uma única interface compartilhada baseada em Tauri 2 + Svelte 5 + TypeScript + Tailwind CSS, rodando no Standalone (Tauri) e no VST3 (WebView2 hospedado no editor nativo), sem regressões de áudio nem de funcionalidades.
+
+**Pré-requisito obrigatório:** validar a POC de hospedagem WebView2 no editor VST3 (frontend Svelte funcionando, comunicação bidirecional, parâmetros reais, redimensionamento, fechamento/reabertura do editor). Somente após essa validação a arquitetura é considerada tecnicamente aprovada.
+
+### Entregas
+
+1. **POC de hospedagem WebView2 no VST3 (concluída — código em `crates/nexus-poc-webview2` e `crates/nexus-vst3-plugin/src/webview2_host.rs`)**
+   - WebView2 compilado e integrado ao `nexus-vst3-plugin` sem remover o editor egui existente.
+   - Comunicação bidirecional Rust ↔ frontend via `post_web_message_as_json` / `on_web_message_received`.
+   - `cargo check --workspace` passa com 0 erros.
+   - Execução renderizada requer WebView2 Runtime instalado no Windows (não disponível na máquina de validação atual).
+
+2. **Contrato de comunicação (`docs/communication-contract.md`)**
+   - Comandos discretos via IPC (JSON tipado).
+   - Parâmetros de áudio em tempo real via `AtomicF32`/estruturas compartilhadas lock-free (zero IPC na thread de áudio).
+   - Eventos MIDI via canal SPSC lock-free.
+   - Telemetria via ring buffer binário.
+   - Interface de serviços compartilhada (`AudioService`, `MidiService`, `InstrumentService`, `LibraryService`, `PresetService`, `SettingsService`, `TelemetryService`) com adaptadores `StandaloneTauriAdapter` e `VST3WebView2Adapter`.
+
+3. **Preservação do existente**
+   - Interface egui do Standalone e editor egui do VST3 mantidos como fallback.
+   - Engine de áudio, 16 crates, LibraryManager, CoverStore, CoverCache, CoverDownloader, InstrumentLoaderService, sistema MIDI, configurações, persistência, decodificadores e compatibilidade de formatos preservados integralmente.
+   - Nenhuma funcionalidade reimplementada antes de verificar reutilização via camada de serviços.
+
+4. **Reconstrução incremental (após validação da POC)**
+   - Design system → Layout principal e Sidebar → Library e capas → Browser multiformato → Play → Instrument Panel → Teclado MIDI → Knobs e sliders → Waveforms e meters → Settings → Integração completa Standalone/VST3.
+   - Cada etapa compilada, executada e validada antes de avançar.
+
+### Critérios de Aceitação
+- [ ] POC WebView2 no VST3 validada (frontend Svelte rodando, comunicação funcionando).
+- [ ] `cargo check --workspace` e `cargo test --workspace` passam.
+- [ ] Nenhuma regressão de áudio (testes existentes do engine continuam verdes).
+- [ ] Formatos existentes continuam funcionando (SFZ, SF2, WAV, AIFF, FLAC, Kontakt, Decent Sampler, EastWest).
+- [ ] Bibliotecas, capas, favoritos, recents e persistência preservados.
+- [ ] MIDI funcionando corretamente.
+- [ ] Documentação da arquitetura e do contrato de comunicação atualizada.
+- [ ] Fallback egui mantido até validação completa da nova UI.
 
 ---
 
