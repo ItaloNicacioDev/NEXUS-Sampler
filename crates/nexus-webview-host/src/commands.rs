@@ -18,8 +18,8 @@ use std::sync::MutexGuard;
 // ============================================================================
 
 #[derive(Deserialize, Default)]
-struct LoadInstrumentRequest {
-    path: String,
+pub struct LoadInstrumentRequest {
+    pub path: String,
 }
 
 #[derive(Deserialize, Default)]
@@ -88,11 +88,11 @@ impl CommandResponse {
     }
 }
 
-fn to_json_response_ok<T: Serialize>(data: T) -> Value {
+pub fn to_json_response_ok<T: Serialize>(data: T) -> Value {
     serde_json::to_value(CommandResponse::ok(data)).unwrap_or(Value::Null)
 }
 
-fn to_json_response_err(msg: String) -> Value {
+pub fn to_json_response_err(msg: String) -> Value {
     serde_json::to_value(CommandResponse::err(msg)).unwrap_or(Value::Null)
 }
 
