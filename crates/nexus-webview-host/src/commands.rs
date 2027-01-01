@@ -5,12 +5,9 @@
 //! thread de áudio.
 
 use crate::state::AppState;
-use nexus_core::{InstrumentDefinition, InstrumentReader, SampleReader, ZoneDefinition};
-use nexus_instrument_engine::{FormatType};
-use nexus_format_readers::{DecentSamplerReader, SfzReader, UniversalReader};
 use serde::{Deserialize, Serialize};
 use serde_json::{json, Value};
-use std::path::{Path, PathBuf};
+use std::path::PathBuf;
 use std::sync::MutexGuard;
 
 // ============================================================================
@@ -192,140 +189,15 @@ pub fn nexus_get_instrument(state: &MutexGuard<'_, AppState>, params: Value) -> 
 }
 
 /// Carrega um instrumento pelo caminho do arquivo.
+///
+/// Esta função é mantida para compatibilidade, mas a execução real no
+/// dispatcher WebView2 (lib.rs) usa thread::spawn para não bloquear a
+/// interface. A lógica de parsing está centralizada no dispatcher.
 pub fn nexus_load_instrument_by_path(
-    state: &MutexGuard<'_, AppState>,
-    params: Value,
+    _state: &MutexGuard<'_, AppState>,
+    _params: Value,
 ) -> Value {
-    let req: LoadInstrumentRequest = serde_json::from_value(params).unwrap_or_default();
-    let path = Path::new(&req.path);
-
-    if !path.exists() {
-        return to_json_response_err(format!("Arquivo não encontrado: {}", req.path));
-    }
-
-    let format = state
-        .library_manager
-        .lock()
-        .unwrap()
-        .detector
-        .detect_from_extension(&req.path);
-
-    let def_result = match format {
-        Some(FormatType::Sfz) => match SfzReader::new(&req.path).read_instrument() {
-            Ok(def) => def,
-            Err(e) => return to_json_response_err(format!("Falha ao ler SFZ: {}", e)),
-        },
-        Some(FormatType::DecentSampler) => match DecentSamplerReader::new(&req.path)
-            .read_instrument()
-        {
-            Ok(def) => def,
-            Err(e) => {
-                return to_json_response_err(format!(
-                    "Falha ao ler Decent Sampler: {}",
-                    e
-                ))
-            }
-        }
-        Some(FormatType::Wav | FormatType::Aiff | FormatType::Flac) => {
-            match UniversalReader::open(&req.path) {
-                Ok(mut reader) => match reader.read_metadata() {
-                    Ok(_metadata) => {
-                        let name = path
-                            .file_name()
-                            .and_then(|n| n.to_str())
-                            .unwrap_or("Unknown")
-                            .to_string();
-                        let category = match format {
-                            Some(FormatType::Wav) => Some("WAV".to_string()),
-                            Some(FormatType::Aiff) => Some("AIFF".to_string()),
-                            Some(FormatType::Flac) => Some("FLAC".to_string()),
-                            _ => None,
-                        };
-                        let zones = vec![ZoneDefinition {
-                            name: Some(format!("{} (zona)", name)),
-                            lokey: 0,
-                            hikey: 127,
-                            lovel: 0,
-                            hivel: 127,
-                            pitch_keycenter: 60,
-                            sample_path: req.path.clone(),
-                            sample_offset_frames: 0,
-                            sample_length_frames: None,
-                            loop_start: None,
-                            loop_end: None,
-                            articulation: None,
-                            round_robin_group: None,
-                            keyswitch_note: None,
-                        }];
-                        InstrumentDefinition {
-                            name,
-                            author: None,
-                            vendor: None,
-                            category,
-                            product_id: None,
-                            zones,
-                            articulations: vec![],
-                            velocity_layers: vec![],
-                            round_robin_groups: vec![],
-                            keyswitches: vec![],
-                            envelopes: vec![],
-                            filters: vec![],
-                            cc_mappings: vec![],
-                            playback_params: Default::default(),
-                        }
-                    }
-                    Err(e) => return to_json_response_err(format!("Falha ao ler metadados: {}", e)),
-                },
-                Err(e) => return to_json_response_err(format!("Falha ao abrir arquivo: {}", e)),
-            }
-        }
-        other => {
-            let name = path
-                .file_name()
-                .and_then(|n| n.to_str())
-                .unwrap_or("Unknown")
-                .to_string();
-            let category = other.map(|f| format!("{:?}", f));
-            InstrumentDefinition {
-                name,
-                author: None,
-                vendor: None,
-                category,
-                product_id: None,
-                zones: vec![],
-                articulations: vec![],
-                velocity_layers: vec![],
-                round_robin_groups: vec![],
-                keyswitches: vec![],
-                envelopes: vec![],
-                filters: vec![],
-                cc_mappings: vec![],
-                playback_params: Default::default(),
-            }
-        }
-    };
-
-    // Registrar no engine
-    let mut engine = state.instrument_engine.lock().unwrap();
-    let inst_id = engine.register_instrument(def_result.clone());
-    if let Err(e) = engine.map_instrument_zones(inst_id) {
-        return to_json_response_err(format!("Falha ao mapear zonas: {}", e));
-    }
-
-    // Atualizar instrumento ativo
-    *state.active_instrument_id.lock().unwrap() = Some(inst_id);
-
-    to_json_response_ok(json!({
-        "name": def_result.name,
-        "author": def_result.author,
-        "vendor": def_result.vendor,
-        "category": def_result.category,
-        "productId": def_result.product_id,
-        "zones": def_result.zones,
-        "articulations": def_result.articulations,
-        "ccMappings": def_result.cc_mappings,
-        "playbackParams": def_result.playback_params,
-    }))
+    to_json_response_err("Use o dispatcher WebView2 para carregar instrumentos".to_string())
 }
 
 /// Adiciona um diretório de biblioteca.
@@ -341,7 +213,9 @@ pub fn nexus_add_library_directory(
     }
 
     let mut lm = state.library_manager.lock().unwrap();
-    lm.add_library_folder(path_buf.to_str().unwrap_or(""));
+    if let Err(e) = lm.add_library_folder(path_buf.to_str().unwrap_or("")) {
+        return to_json_response_err(format!("Falha ao adicionar biblioteca: {}", e));
+    }
 
     let mut engine = state.instrument_engine.lock().unwrap();
     engine.add_library_dir(path_buf);
@@ -358,7 +232,9 @@ pub fn nexus_remove_library(state: &MutexGuard<'_, AppState>, params: Value) -> 
         let dir_name = lib.name.clone();
         drop(lm);
         let mut lm = state.library_manager.lock().unwrap();
-        lm.remove_library_folder(&dir_name);
+        if let Err(e) = lm.remove_library_folder(&dir_name) {
+            return to_json_response_err(format!("Falha ao remover biblioteca: {}", e));
+        }
     }
 
     to_json_response_ok(())
@@ -373,10 +249,14 @@ pub fn nexus_rescan_library(state: &MutexGuard<'_, AppState>, params: Value) -> 
         let lib_name = lib.name.clone();
         drop(lm);
         let mut lm = state.library_manager.lock().unwrap();
-        lm.remove_library_folder(&lib_name);
+        if let Err(e) = lm.remove_library_folder(&lib_name) {
+            return to_json_response_err(format!("Falha ao remover biblioteca para rescan: {}", e));
+        }
         let dir = PathBuf::from(&lib_name);
         if dir.exists() {
-            lm.add_library_folder(dir.to_str().unwrap_or(""));
+            if let Err(e) = lm.add_library_folder(dir.to_str().unwrap_or("")) {
+                return to_json_response_err(format!("Falha ao reindexar biblioteca: {}", e));
+            }
         }
     }
 
