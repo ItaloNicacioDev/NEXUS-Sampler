@@ -23,6 +23,10 @@
 
   async function handleLibraryDblclick(libraryId: string) {
     // Duplo clique em biblioteca → abrir detalhe
+    const lib = libraryState.libraries.find((l) => l.id === libraryId);
+    if (lib) {
+      libraryState.selectedLibrary = lib;
+    }
     await loadLibraries();
   }
 
