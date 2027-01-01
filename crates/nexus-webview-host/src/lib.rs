@@ -303,7 +303,10 @@ pub fn execute_command(
                 let mut engine = state.instrument_engine.lock().unwrap();
                 let inst_id = engine.register_instrument(def_result.clone());
                 if let Err(e) = engine.map_instrument_zones(inst_id) {
-                    return commands::to_json_response_err(format!("Falha ao mapear zonas: {}", e));
+                    return commands::to_json_response_err(format!(
+                        "Falha ao mapear zonas: {}",
+                        e
+                    ));
                 }
 
                 // Atualizar instrumento ativo (lock breve)
@@ -418,6 +421,8 @@ pub fn run() {
                 info!("Inicializando COM para WebView2…");
                 let _ = CoInitializeEx(None, COINIT_APARTMENTTHREADED);
                 info!("Criando WebView2 host…");
+
+                let hwnd_for_callback = hwnd;
                 let result = WebViewHost::builder().create_for_hwnd(
                     hwnd.0 as *mut std::ffi::c_void,
                     move |result| {
@@ -425,21 +430,36 @@ pub fn run() {
                             Ok(webview_host) => {
                                 info!("WebView2 host criado com sucesso");
 
-                                let build_dir = std::path::Path::new(env!("CARGO_MANIFEST_DIR"))
+                                // Resolver caminho do frontend
+                                let manifest_dir =
+                                    std::env::var("CARGO_MANIFEST_DIR").unwrap_or_default();
+                                let build_dir = std::path::Path::new(&manifest_dir)
                                     .join("../../frontend/build")
                                     .canonicalize()
                                     .unwrap_or_else(|_| {
-                                        error!("Falha ao resolver caminho do frontend: {:?}", std::path::Path::new(env!("CARGO_MANIFEST_DIR")).join("../../frontend/build"));
+                                        error!(
+                                            "Falha ao resolver caminho do frontend: {:?}",
+                                            std::path::Path::new(&manifest_dir)
+                                                .join("../../frontend/build")
+                                        );
                                         std::path::PathBuf::new()
                                     });
 
+                                info!(
+                                    "Build directory: {:?} (exists: {})",
+                                    build_dir,
+                                    build_dir.exists()
+                                );
+
                                 if build_dir.exists() {
+                                    // Mapear host virtual para pasta do build
                                     let _ = webview_host.webview().set_virtual_host_name_to_folder_mapping(
                                         "nexus.local",
                                         build_dir.to_string_lossy().as_ref(),
                                         windows_webview::HostResourceAccessKind::Allow,
                                     );
 
+                                    info!("Navegando para http://nexus.local/index.html");
                                     let _ = webview_host.webview().navigate("http://nexus.local/index.html");
                                 } else {
                                     error!("Pasta de build não encontrada: {:?}", build_dir);
@@ -448,67 +468,164 @@ pub fn run() {
                                     );
                                 }
 
+                                // Obter controller para diagnóstico de navegação
+                                let controller = webview_host.controller();
+                                let nav_controller = controller.clone();
+                                let nav_registration = nav_controller.navigation_completed(
+                                    move |args| {
+                                        if let Ok(is_success) = args.is_success() {
+                                            if !is_success {
+                                                let status_code = args.status_code().unwrap_or(0);
+                                                let failure_reason = args
+                                                    .failure_reason()
+                                                    .unwrap_or_default()
+                                                    .unwrap_or_default();
+                                                error!(
+                                                    "WebView2 navegação FALHOU: status={} razão={}",
+                                                    status_code,
+                                                    failure_reason.display()
+                                                );
+                                            } else {
+                                                info!("WebView2 navegação SUCESSO");
+
+                                                // Executar diagnóstico de JavaScript
+                                                let diag_webview =
+                                                    webview_host.webview().clone();
+                                                let _ = diag_webview.execute_script(
+                                                    "document.readyState; document.title; document.body ? document.body.innerHTML.substring(0, 300) : 'no body'; document.querySelector('#app') ? document.querySelector('#app').innerHTML.substring(0, 300) : 'no #app'",
+                                                );
+                                            }
+                                        }
+                                    },
+                                );
+                                let _ = nav_controller.retain(nav_registration.expect(
+                                    "Falha ao registrar navegação",
+                                ));
+
+                                // Diagnóstico de falha de processo
+                                let proc_controller = webview_host.controller();
+                                let _ = proc_controller.process_failed(
+                                    move |_args| {
+                                        error!("WebView2 processo falhou");
+                                    },
+                                );
+
+                                // Diagnóstico de recursos Web (CSS, JS, imagens)
+                                let res_controller = webview_host.controller();
+                                let _ = res_controller.web_resource_response_received(
+                                    move |args| {
+                                        if let Ok(response) = args.response() {
+                                            if let Ok(status_code) = response.status_code() {
+                                                if status_code >= 400 {
+                                                    if let Ok(uri) = response.uri() {
+                                                        error!(
+                                                            "WebView2 recurso falhou: status={} uri={}",
+                                                            status_code,
+                                                            uri
+                                                        );
+                                                    }
+                                                }
+                                            }
+                                        }
+                                    },
+                                );
+                                let _ = res_controller.retain(
+                                    res_controller.web_resource_response_received,
+                                );
+
                                 let webview = webview_host.webview().clone();
                                 let webview_for_handler = webview.clone();
                                 let app_state_clone = app_state.clone();
-                                let registration = webview_for_handler.on_web_message_received(
-                                    move |args| {
-                                        let data_str = args.web_message_as_json();
+                                let registration =
+                                    webview_for_handler.on_web_message_received(
+                                        move |args| {
+                                            let data_str = args.web_message_as_json();
 
-                                        // Parse da mensagem recebida
-                                        let request_data: Value = match serde_json::from_str(&data_str) {
-                                            Ok(v) => v,
-                                            Err(e) => {
-                                                error!("Falha ao parsear mensagem WebView2: {}", e);
+                                            // Parse da mensagem recebida
+                                            let request_data: Value =
+                                                match serde_json::from_str(&data_str) {
+                                                    Ok(v) => v,
+                                                    Err(e) => {
+                                                        error!(
+                                                            "Falha ao parsear mensagem WebView2: {}",
+                                                            e
+                                                        );
+                                                        return;
+                                                    }
+                                                };
+
+                                            let command_type = request_data
+                                                .get("type")
+                                                .and_then(|v| v.as_str())
+                                                .unwrap_or("");
+                                            let request_id = request_data
+                                                .get("requestId")
+                                                .and_then(|v| v.as_str())
+                                                .unwrap_or("");
+                                            let params = request_data
+                                                .get("params")
+                                                .cloned()
+                                                .unwrap_or(Value::Null);
+
+                                            info!(
+                                                "WS comando: {} (id={})",
+                                                command_type, request_id
+                                            );
+
+                                            // Se não há requestId válido, não podemos corresponder
+                                            // a uma Promise pendente no frontend. Rejeitamos imediatamente.
+                                            if request_id.is_empty() {
+                                                let error_response = json!({
+                                                    "requestId": "",
+                                                    "error": "requestId ausente na requisição",
+                                                    "type": format!("{}_error", command_type)
+                                                });
+                                                let _ = webview
+                                                    .post_web_message_as_json(
+                                                        &error_response.to_string(),
+                                                    );
                                                 return;
                                             }
-                                        };
 
-                                        let command_type = request_data
-                                            .get("type")
-                                            .and_then(|v| v.as_str())
-                                            .unwrap_or("");
-                                        let request_id = request_data
-                                            .get("requestId")
-                                            .and_then(|v| v.as_str())
-                                            .unwrap_or("");
-                                        let params = request_data
-                                            .get("params")
-                                            .cloned()
-                                            .unwrap_or(Value::Null);
+                                            // Executar comando (pode spawn thread interna para operações demoradas)
+                                            let result =
+                                                execute_command(
+                                                    &app_state_clone,
+                                                    command_type,
+                                                    params,
+                                                );
 
-                                        info!("WS comando: {} (id={})", command_type, request_id);
-
-                                        // Se não há requestId válido, não podemos corresponder
-                                        // a uma Promise pendente no frontend. Rejeitamos imediatamente.
-                                        if request_id.is_empty() {
-                                            let error_response = json!({
-                                                "requestId": "",
-                                                "error": "requestId ausente na requisição",
-                                                "type": format!("{}_error", command_type)
-                                            });
-                                            let _ = webview.post_web_message_as_json(&error_response.to_string());
-                                            return;
-                                        }
-
-                                        // Executar comando (pode spawn thread interna para operações demoradas)
-                                        let result = execute_command(&app_state_clone, command_type, params);
-
-                                        // Construir resposta compatível com o frontend
-                                        let response =
-                                            build_webview_response(request_id, command_type, result);
-                                        let response_str = response.to_string();
-                                        let _ = webview.post_web_message_as_json(&response_str);
-                                    },
-                                );
+                                            // Construir resposta compatível com o frontend
+                                            let response =
+                                                build_webview_response(
+                                                    request_id,
+                                                    command_type,
+                                                    result,
+                                                );
+                                            let response_str =
+                                                response.to_string();
+                                            let _ = webview
+                                                .post_web_message_as_json(
+                                                    &response_str,
+                                                );
+                                        },
+                                    );
                                 let _ = webview_host
-                                    .retain(registration.expect("WebView2 handler registration failed"));
+                                    .retain(registration.expect(
+                                        "WebView2 handler registration failed",
+                                    ));
 
-                                let (width, height) = hwnd_client_size(hwnd);
-                                let _ = webview_host.controller().set_bounds(0, 0, width, height);
+                                let (width, height) =
+                                    hwnd_client_size(hwnd_for_callback);
+                                let _ = webview_host
+                                    .controller()
+                                    .set_bounds(0, 0, width, height);
                             }
                             Err(e) => {
-                                error!("Falha ao criar WebView2 host: {:?}", e);
+                                error!(
+                                    "Falha ao criar WebView2 host: {:?}",
+                                    e
+                                );
                             }
                         }
                     },
@@ -546,7 +663,12 @@ fn hwnd_client_size(hwnd: HWND) -> (i32, i32) {
     }
 }
 
-unsafe extern "system" fn wndproc(hwnd: HWND, msg: u32, wparam: WPARAM, lparam: LPARAM) -> LRESULT {
+unsafe extern "system" fn wndproc(
+    hwnd: HWND,
+    msg: u32,
+    wparam: WPARAM,
+    lparam: LPARAM,
+) -> LRESULT {
     match msg {
         WM_DESTROY => {
             PostQuitMessage(0);
