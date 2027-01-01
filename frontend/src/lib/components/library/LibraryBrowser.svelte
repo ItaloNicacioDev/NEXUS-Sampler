@@ -7,7 +7,8 @@
   import LoadingIndicator from '../design-system/LoadingIndicator.svelte';
   import EmptyState from '../design-system/EmptyState.svelte';
   import ErrorState from '../design-system/ErrorState.svelte';
-  import { libraryState, setFilters } from '../../stores/libraryStore.ts';
+  import { libraryState, setFilters, getFilteredLibraries, getLibraryService } from '../../stores/libraryStore.ts';
+  import type { LibraryInfo, InstrumentInfo } from '../../services/libraryService.ts';
 
   interface Props {
     onLibraryDblclick?: (id: string) => void;
@@ -17,11 +18,28 @@
 
   let { onLibraryDblclick, onAddLibrary, onInstrumentLoad }: Props = $props();
 
-  let libraries = $derived(libraryState.filteredLibraries);
-  let loading = $derived(libraryState.loading);
-  let error = $derived(libraryState.error);
+  let libraries = $derived(getFilteredLibraries());
+  let loading = $derived(libraryState.libraryLoading);
+  let error = $derived(libraryState.libraryError);
   let selectedLibrary = $derived(libraryState.selectedLibrary);
-  let instruments = $derived(libraryState.instruments);
+
+  // Instrumentos da biblioteca selecionada (carregados via serviço)
+  let localInstruments = $state<InstrumentInfo[]>([]);
+  let localLoading = $state(false);
+  let localError = $state<string | null>(null);
+
+  $effect(() => {
+    if (!selectedLibrary) {
+      localInstruments = [];
+      return;
+    }
+    localLoading = true;
+    localError = null;
+    getLibraryService().listInstruments(selectedLibrary.id)
+      .then((insts) => { localInstruments = insts; })
+      .catch((e) => { localError = e instanceof Error ? e.message : 'Falha ao carregar instrumentos'; })
+      .finally(() => { localLoading = false; });
+  });
 
   let formatOptions = $derived(
     ['Todos', ...Array.from(new Set(libraries.map(l => l.format).filter(Boolean)))].map(f => ({
@@ -126,18 +144,18 @@
     {#if selectedLibrary}
       <LibraryDetail
         library={selectedLibrary}
-        instruments={instruments}
+        instruments={localInstruments}
         onInstrumentLoad={onInstrumentLoad}
-        onBack={() => libraryState.selectedLibrary = null}
-        loading={loading}
-        error={error}
+        onBack={() => { libraryState.selectedLibrary = null; }}
+        loading={localLoading}
+        error={localError}
       />
-    {:else if loading}
+    {:else if localLoading}
       <div class="flex flex-col items-center justify-center h-64">
         <LoadingIndicator message="Carregando bibliotecas…" size="lg" />
       </div>
-    {:else if error}
-      <ErrorState title="Erro ao carregar biblioteca" description={error} onclick={() => {}} />
+    {:else if localError}
+      <ErrorState title="Erro ao carregar biblioteca" description={localError} onclick={() => {}} />
     {:else if libraries.length === 0}
       <EmptyState
         title="Nenhuma biblioteca cadastrada"
