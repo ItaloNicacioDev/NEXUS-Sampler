@@ -20,3 +20,9 @@ crossbeam-channel = { workspace = true }
 atomic-float = { workspace = true }
 arc-swap = { workspace = true }
 egui = { workspace = true }
+
+# WebView2 — hospedagem do frontend Svelte compartilhado dentro do editor VST3 (Windows).
+# Mantido separado do egui; o editor egui existente é preservado como fallback.
+windows-webview = "0.101"
+windows-core = "0.101"
+log = "0.4"
