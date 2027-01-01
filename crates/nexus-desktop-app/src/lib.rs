@@ -875,7 +875,7 @@ impl DesktopApp {
                     }
                 });
 
-                if let Some(lib_name) = lib_name {
+                if let Some(_lib_name) = lib_name {
                     ui.add_space(4.0);
                     ui.horizontal(|ui| {
                         ui.add_space(20.0);
@@ -1413,7 +1413,7 @@ impl DesktopApp {
 
         egui::Frame::none()
             .fill(self.theme.bg_panel)
-            .stroke(egui::Stroke::new(1.0, self.theme.border))
+            .stroke(egui::Stroke::new(1.0_f32, self.theme.border))
             .rounding(10.0)
             .inner_margin(egui::Margin::same(16.0))
             .show(ui, |ui| {
@@ -1677,7 +1677,7 @@ impl DesktopApp {
 
     fn show_biblioteca_tab(&mut self, ui: &mut egui::Ui) {
         let theme = self.theme.clone();
-        let ctx = ui.ctx();
+        let _ctx = ui.ctx();
 
         // Header com título, botão Adicionar e botão Voltar (quando não está na tela principal)
         ui.horizontal(|ui| {
@@ -1758,7 +1758,7 @@ impl DesktopApp {
                     let card_width = ui.available_width().clamp(240.0, 400.0);
                     let card_height = 120.0;
 
-                    for (label, desc, filename) in &filters {
+                    for (label, desc, _filename) in &filters {
                         let label_str = (*label).to_string();
                         let is_active = matches!(
                             &self.biblioteca_view.state,
@@ -1776,7 +1776,7 @@ impl DesktopApp {
                                 theme.bg_panel
                             })
                             .stroke(egui::Stroke::new(
-                                if is_active { 2.0 } else { 1.0 },
+                                if is_active { 2.0 } else { 1.0_f32 },
                                 if is_active {
                                     theme.accent
                                 } else {
@@ -1823,7 +1823,7 @@ impl DesktopApp {
                                         );
                                         ui.add_space(2.0);
                                         ui.label(
-                                            egui::RichText::new((*desc))
+                                            egui::RichText::new(*desc)
                                                 .size(10.0)
                                                 .color(theme.text_secondary),
                                         );
@@ -2013,7 +2013,7 @@ impl DesktopApp {
                         let card_width = ui.available_width().clamp(260.0, 400.0);
                         let card_height = 100.0;
 
-                        let is_selected = self
+                        let _is_selected = self
                             .biblioteca_view
                             .selected_instrument_id
                             .as_ref()
@@ -2021,7 +2021,7 @@ impl DesktopApp {
 
                         let frame_response = egui::Frame::none()
                             .fill(theme.bg_panel)
-                            .stroke(egui::Stroke::new(1.0, theme.border))
+                            .stroke(egui::Stroke::new(1.0_f32, theme.border))
                             .rounding(10.0)
                             .inner_margin(egui::Margin::same(12.0))
                             .show(ui, |ui| {
@@ -2042,7 +2042,7 @@ impl DesktopApp {
                                     ui.painter().rect_stroke(
                                         cover_rect,
                                         8.0,
-                                        egui::Stroke::new(1.0, theme.border),
+                                        egui::Stroke::new(1.0_f32, theme.border),
                                     );
 
                                     let effective_cover: Option<PathBuf> =
@@ -2253,7 +2253,7 @@ impl DesktopApp {
                                     theme.bg_panel
                                 })
                                 .stroke(egui::Stroke::new(
-                                    1.0,
+                                    1.0_f32,
                                     if is_selected {
                                         theme.accent
                                     } else {
@@ -2280,7 +2280,7 @@ impl DesktopApp {
                                         ui.painter().rect_stroke(
                                             cover_rect,
                                             6.0,
-                                            egui::Stroke::new(1.0, theme.border),
+                                            egui::Stroke::new(1.0_f32, theme.border),
                                         );
                                         let icon = match inst.format.as_str() {
                                             "SFZ" => "SFZ",
@@ -2413,7 +2413,7 @@ impl eframe::App for DesktopApp {
 
                     // Copy cover to managed directory and register in manifest.
                     let managed_cover = if let Some(cover_path) = &cover {
-                        let lib_name = dir
+                        let _lib_name = dir
                             .file_name()
                             .and_then(|n| n.to_str())
                             .unwrap_or("Biblioteca")
