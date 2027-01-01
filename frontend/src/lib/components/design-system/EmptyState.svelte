@@ -23,6 +23,6 @@
     <p class="text-sm text-nexus-text-secondary mb-6">{description}</p>
   {/if}
   {#if actions}
-    <div>{@render actions?.()}</div>
+    <div class="mt-6">{@html actions}</div>
   {/if}
 </div>

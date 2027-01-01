@@ -92,3 +92,14 @@ export const zIndex = {
   modal: 200,
   tooltip: 300,
 } as const;
+
+// Exportação agregada para conveniência
+export const tokens = {
+  colors,
+  typography,
+  spacing,
+  radius,
+  shadows,
+  transitions,
+  zIndex,
+} as const;

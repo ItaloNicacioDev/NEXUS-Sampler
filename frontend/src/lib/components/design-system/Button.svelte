@@ -1,5 +1,5 @@
 <script lang="ts">
-  import { tokens } from '../../styles/tokens.ts';
+  import { tokens } from '../../styles/tokens';
 
   type ButtonVariant = 'primary' | 'secondary' | 'ghost' | 'danger';
 
@@ -53,5 +53,7 @@
       ></path>
     </svg>
   {/if}
-  <slot>{children}</slot>
+  {#if children}
+    {@render children()}
+  {/if}
 </button>

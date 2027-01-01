@@ -60,6 +60,9 @@
         {/if}
         {#each filtered as opt}
           <div
+            role="button"
+            tabindex="0"
+            aria-label={opt.label}
             class="px-3 py-2 text-sm cursor-pointer hover:bg-nexus-surface-hover transition-colors duration-100 select-none"
             class:bg-nexus-surface-active={opt.value === value}
             onclick={() => select(opt)}
