@@ -422,8 +422,7 @@ pub fn run() {
                             Ok(webview_host) => {
                                 info!("WebView2 host criado com sucesso");
 
-                                let build_dir = std::env::current_dir()
-                                    .unwrap_or_default()
+                                let build_dir = std::path::Path::new(env!("CARGO_MANIFEST_DIR"))
                                     .join("../../frontend/build");
 
                                 if build_dir.exists() {
