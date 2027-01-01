@@ -77,10 +77,10 @@ fn is_cover_extension(path: &Path) -> bool {
 
 /// Check if image dimensions are reasonable for a cover (not a tiny icon).
 fn is_cover_suitable(path: &Path) -> bool {
-    // Quick heuristic: check file size (covers are usually > 5KB).
-    // Dimensions are checked later during actual decode if needed.
+    // Quick heuristic: check file size. Lowered to 1 KB so small but valid
+    // cover images (e.g. simple PNGs) are not discarded.
     if let Ok(metadata) = std::fs::metadata(path) {
-        metadata.len() > 5120
+        metadata.len() > 1024
     } else {
         false
     }
