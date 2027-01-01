@@ -12,9 +12,9 @@ import {
   getInstrumentService,
   loadLibraries as loadLibrariesAction,
   unloadInstrument,
-  getActiveInstrument,
-  getActiveDefinition,
 } from './instrumentStore';
+
+export { getActiveInstrument, getActiveDefinition } from './instrumentStore';
 import { LibraryServiceError } from '../services/libraryService';
 
 type LibraryInfo = import('../services/libraryService').LibraryInfo;
@@ -24,6 +24,9 @@ type InstrumentInfo = import('../services/libraryService').InstrumentInfo;
 // Estado reativo derivado do instrumentState (fonte única de verdade)
 // --------------------------------------------------------------------------
 
+// Biblioteca selecionada (estado local da aba Biblioteca)
+let selectedLibrary: LibraryInfo | null = null;
+
 export const libraryState = {
   get libraries() { return instrumentState.libraries; },
   get activeInstrument() { return instrumentState.activeInstrument; },
@@ -32,6 +35,9 @@ export const libraryState = {
   get libraryLoading() { return instrumentState.libraryLoading; },
   get libraryError() { return instrumentState.libraryError; },
   get isLoaded() { return instrumentState.isLoaded; },
+  get selectedLibrary() { return selectedLibrary; },
+  set selectedLibrary(lib: LibraryInfo | null) { selectedLibrary = lib; },
+  get filters() { return { ...filters }; },
 };
 
 // --------------------------------------------------------------------------
@@ -127,14 +133,6 @@ export async function loadLibraryDetail(id: string) {
 
 export async function unloadActiveInstrument() {
   await unloadInstrument();
-}
-
-export function getActiveInstrument(): InstrumentInfo | null {
-  return getActiveInstrument();
-}
-
-export function getActiveDefinition() {
-  return getActiveDefinition();
 }
 
 export async function addLibraryDir(path: string) {
