@@ -19,6 +19,7 @@ members = [
     "crates/nexus-diagnostics",
     "crates/nexus-eastwest-compat",
     "crates/nexus-instrument-engine",
+    "crates/nexus-poc-webview2",
 ]
 exclude = []
 
