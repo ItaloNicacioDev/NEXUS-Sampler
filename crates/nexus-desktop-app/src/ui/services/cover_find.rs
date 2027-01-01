@@ -9,10 +9,8 @@ use std::path::{Path, PathBuf};
 /// Extensions recognized as cover images.
 ///
 /// Somente formatos que o `image` consegue decodificar com as features
-/// habilitadas no Cargo.toml (`jpeg`, `png`). O `webp` foi removido porque
-/// o decodificador requer `libwebp-sys` (biblioteca C) que falha nesta
-/// plataforma; os cards de formato usam PNG.
-pub const COVER_EXTENSIONS: &[&str] = &["png", "jpg", "jpeg"];
+/// habilitadas no Cargo.toml (`jpeg`, `png`, `webp`).
+pub const COVER_EXTENSIONS: &[&str] = &["png", "jpg", "jpeg", "webp"];
 
 /// Filename keywords that suggest a cover image (checked in priority order).
 /// Earlier entries rank higher.
