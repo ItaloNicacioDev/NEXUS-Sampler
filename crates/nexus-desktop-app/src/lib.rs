@@ -1096,8 +1096,10 @@ impl DesktopApp {
 
                 let img_size = 70.0;
 
-                // Card container
-                egui::Frame::none()
+                // Card container — o Response do Frame cobre o rect do card,
+                // que usamos para a área de clique (não available_rect_before_wrap,
+                // que retorna o restante da linha e não o rect do card).
+                let frame_response = egui::Frame::none()
                     .fill(if is_active {
                         theme.bg_active
                     } else {
@@ -1182,10 +1184,8 @@ impl DesktopApp {
                         });
                     });
 
-                // Tornar o card clicável — usar uma área invisível sobre o card
-                let card_rect = ui.available_rect_before_wrap();
                 let response = ui.interact(
-                    card_rect,
+                    frame_response.response.rect,
                     ui.id().with(label_str.clone()),
                     egui::Sense::click(),
                 );
@@ -1806,7 +1806,23 @@ impl DesktopApp {
                                         egui::Stroke::new(1.0_f32, theme.border),
                                     );
 
-                                    if let Some(path) = cover_path {
+                                    // Resolve o caminho da capa: tenta o caminho da biblioteca,
+                                    // e se não existir mais, cai para o armazenamento gerenciado
+                                    // (cover_store), que persiste entre reinicializações.
+                                    let effective_cover: Option<PathBuf> = cover_path
+                                        .as_ref()
+                                        .and_then(|p| {
+                                            if p.exists() {
+                                                Some(p.clone())
+                                            } else {
+                                                None
+                                            }
+                                        })
+                                        .or_else(|| {
+                                            self.cover_store.stored_cover_path(&lib_id)
+                                        });
+
+                                    if let Some(path) = effective_cover {
                                         if let Some(tex) =
                                             self.library_cover_cache.get(ui.ctx(), &path)
                                         {
@@ -1936,11 +1952,22 @@ impl DesktopApp {
                     }
                     ui.add_space(16.0);
 
-                    // Large cover art on the left
+                    // Large cover art on the left — verifica se o arquivo existe
+                    // antes de tentar renderizar, caindo para o cover_store.
                     let cover_path = lib.cover_path.clone().or_else(|| {
                         self.cover_store.stored_cover_path(&lib.id)
                     });
-                    if let Some(path) = cover_path {
+                    let effective_cover: Option<PathBuf> = cover_path
+                        .as_ref()
+                        .and_then(|p| {
+                            if p.exists() {
+                                Some(p.clone())
+                            } else {
+                                None
+                            }
+                        })
+                        .or_else(|| self.cover_store.stored_cover_path(&lib.id));
+                    if let Some(path) = effective_cover {
                         if let Some(tex) = self.library_cover_cache.get(ui.ctx(), &path) {
                             let cover_size = 120.0;
                             ui.image(egui::load::SizedTexture::new(
