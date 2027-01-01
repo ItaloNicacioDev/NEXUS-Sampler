@@ -74,6 +74,8 @@ pub struct DesktopApp {
 
     selected_instrument_id: Option<String>,
     selected_library_id: Option<String>,
+    /// Estado de navegação da aba Biblioteca: provedores → bibliotecas → instrumentos.
+    biblioteca_view: BibliotecaView,
     /// ID (engine) do instrumento atualmente carregado no Play Mode.
     loaded_instrument_id: Option<InstrumentId>,
 
@@ -164,6 +166,7 @@ impl DesktopApp {
 
             selected_instrument_id: None,
             selected_library_id: None,
+            biblioteca_view: BibliotecaView::new(),
             loaded_instrument_id: None,
 
             instrument_view: InstrumentView::new(),
