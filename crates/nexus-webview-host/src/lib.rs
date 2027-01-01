@@ -426,10 +426,10 @@ pub fn run() {
                                 info!("WebView2 host criado com sucesso");
 
                                 let build_dir = std::path::Path::new(env!("CARGO_MANIFEST_DIR"))
-                                    .join("../../../frontend/build")
+                                    .join("../../frontend/build")
                                     .canonicalize()
                                     .unwrap_or_else(|_| {
-                                        error!("Falha ao resolver caminho do frontend: {:?}", std::path::Path::new(env!("CARGO_MANIFEST_DIR")).join("../../../frontend/build"));
+                                        error!("Falha ao resolver caminho do frontend: {:?}", std::path::Path::new(env!("CARGO_MANIFEST_DIR")).join("../../frontend/build"));
                                         std::path::PathBuf::new()
                                     });
 
@@ -447,36 +447,6 @@ pub fn run() {
                                         "<html><body><h1>NEXUS Sampler</h1><p>Frontend não compilado. Execute npm run build no frontend/.</p></body></html>"
                                     );
                                 }
-
-                                // Diagnóstico de navegação
-                                let nav_webview = webview_host.webview().clone();
-                                let nav_registration = nav_webview.navigation_completed(
-                                    move |args| {
-                                        if let Ok(is_success) = args.is_success() {
-                                            if !is_success {
-                                                let status_code = args.status_code().unwrap_or(0);
-                                                let failure_reason = args.failure_reason().unwrap_or_default().unwrap_or_default();
-                                                error!("WebView2 navegação FALHOU: status={} razão={}", status_code, failure_reason.display());
-                                            } else {
-                                                info!("WebView2 navegação SUCESSO");
-                                                // Diagnóstico de JavaScript
-                                                let diag_webview = webview_host.webview().clone();
-                                                let _ = diag_webview.execute_script(
-                                                    "document.readyState; document.title; document.body ? document.body.innerHTML.substring(0, 300) : 'no body'; document.querySelector('#app') ? document.querySelector('#app').innerHTML.substring(0, 300) : 'no #app'",
-                                                );
-                                            }
-                                        }
-                                    },
-                                );
-                                let _ = nav_webview.retain(nav_registration.expect("Falha ao registrar navegação"));
-
-                                // Diagnóstico de falha de processo
-                                let proc_webview = webview_host.webview().clone();
-                                let _ = proc_webview.process_failed(
-                                    move |_args| {
-                                        error!("WebView2 processo falhou");
-                                    },
-                                );
 
                                 let webview = webview_host.webview().clone();
                                 let webview_for_handler = webview.clone();
