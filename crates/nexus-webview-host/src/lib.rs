@@ -303,10 +303,7 @@ pub fn execute_command(
                 let mut engine = state.instrument_engine.lock().unwrap();
                 let inst_id = engine.register_instrument(def_result.clone());
                 if let Err(e) = engine.map_instrument_zones(inst_id) {
-                    return commands::to_json_response_err(format!(
-                        "Falha ao mapear zonas: {}",
-                        e
-                    ));
+                    return commands::to_json_response_err(format!("Falha ao mapear zonas: {}", e));
                 }
 
                 // Atualizar instrumento ativo (lock breve)
@@ -433,17 +430,18 @@ pub fn run() {
                                 // Resolver caminho do frontend
                                 let manifest_dir =
                                     std::env::var("CARGO_MANIFEST_DIR").unwrap_or_default();
-                                let build_dir = std::path::Path::new(&manifest_dir)
-                                    .join("../../frontend/build")
-                                    .canonicalize()
-                                    .unwrap_or_else(|_| {
-                                        error!(
-                                            "Falha ao resolver caminho do frontend: {:?}",
-                                            std::path::Path::new(&manifest_dir)
-                                                .join("../../frontend/build")
-                                        );
-                                        std::path::PathBuf::new()
-                                    });
+                                let manifest_path = std::path::Path::new(&manifest_dir);
+                                // crates/nexus-webview-host -> crates -> workspace root
+                                let workspace_root = manifest_path
+                                    .parent()
+                                    .and_then(|p| p.parent())
+                                    .unwrap_or(std::path::Path::new(&manifest_dir));
+                                let build_dir = workspace_root.join("frontend/build");
+                                info!(
+                                    "Build directory: {:?} (exists: {})",
+                                    build_dir,
+                                    build_dir.exists()
+                                );
 
                                 info!(
                                     "Build directory: {:?} (exists: {})",
@@ -467,71 +465,6 @@ pub fn run() {
                                         "<html><body><h1>NEXUS Sampler</h1><p>Frontend não compilado. Execute npm run build no frontend/.</p></body></html>"
                                     );
                                 }
-
-                                // Obter controller para diagnóstico de navegação
-                                let controller = webview_host.controller();
-                                let nav_controller = controller.clone();
-                                let nav_registration = nav_controller.navigation_completed(
-                                    move |args| {
-                                        if let Ok(is_success) = args.is_success() {
-                                            if !is_success {
-                                                let status_code = args.status_code().unwrap_or(0);
-                                                let failure_reason = args
-                                                    .failure_reason()
-                                                    .unwrap_or_default()
-                                                    .unwrap_or_default();
-                                                error!(
-                                                    "WebView2 navegação FALHOU: status={} razão={}",
-                                                    status_code,
-                                                    failure_reason.display()
-                                                );
-                                            } else {
-                                                info!("WebView2 navegação SUCESSO");
-
-                                                // Executar diagnóstico de JavaScript
-                                                let diag_webview =
-                                                    webview_host.webview().clone();
-                                                let _ = diag_webview.execute_script(
-                                                    "document.readyState; document.title; document.body ? document.body.innerHTML.substring(0, 300) : 'no body'; document.querySelector('#app') ? document.querySelector('#app').innerHTML.substring(0, 300) : 'no #app'",
-                                                );
-                                            }
-                                        }
-                                    },
-                                );
-                                let _ = nav_controller.retain(nav_registration.expect(
-                                    "Falha ao registrar navegação",
-                                ));
-
-                                // Diagnóstico de falha de processo
-                                let proc_controller = webview_host.controller();
-                                let _ = proc_controller.process_failed(
-                                    move |_args| {
-                                        error!("WebView2 processo falhou");
-                                    },
-                                );
-
-                                // Diagnóstico de recursos Web (CSS, JS, imagens)
-                                let res_controller = webview_host.controller();
-                                let _ = res_controller.web_resource_response_received(
-                                    move |args| {
-                                        if let Ok(response) = args.response() {
-                                            if let Ok(status_code) = response.status_code() {
-                                                if status_code >= 400 {
-                                                    if let Ok(uri) = response.uri() {
-                                                        error!(
-                                                            "WebView2 recurso falhou: status={} uri={}",
-                                                            status_code,
-                                                            uri
-                                                        );
-                                                    }
-                                                }
-                                            }
-                                        }
-                                    },
-                                );
-                                let _ = res_controller.retain(
-                                    res_controller.web_resource_response_received,
-                                );
 
                                 let webview = webview_host.webview().clone();
                                 let webview_for_handler = webview.clone();
@@ -663,12 +596,7 @@ fn hwnd_client_size(hwnd: HWND) -> (i32, i32) {
     }
 }
 
-unsafe extern "system" fn wndproc(
-    hwnd: HWND,
-    msg: u32,
-    wparam: WPARAM,
-    lparam: LPARAM,
-) -> LRESULT {
+unsafe extern "system" fn wndproc(hwnd: HWND, msg: u32, wparam: WPARAM, lparam: LPARAM) -> LRESULT {
     match msg {
         WM_DESTROY => {
             PostQuitMessage(0);
