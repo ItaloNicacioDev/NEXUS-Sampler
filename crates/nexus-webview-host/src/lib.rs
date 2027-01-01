@@ -24,13 +24,13 @@ use windows::Win32::System::Com::{CoInitializeEx, COINIT_APARTMENTTHREADED};
 use windows::Win32::System::LibraryLoader::GetModuleHandleW;
 use windows::Win32::UI::WindowsAndMessaging::{
     CreateWindowExW, DefWindowProcW, DispatchMessageW, GetMessageW, PostQuitMessage,
-    RegisterClassW, TranslateMessage, CW_USEDEFAULT, MSG, WM_DESTROY, WM_SIZE, WNDCLASSW,
-    WS_OVERLAPPEDWINDOW,
+    RegisterClassW, ShowWindow, TranslateMessage, CW_USEDEFAULT, MSG, SW_SHOW, WM_DESTROY, WM_SIZE,
+    WNDCLASSW, WS_OVERLAPPEDWINDOW,
 };
 use windows_core::PCWSTR;
 use windows_webview::WebViewHost;
 
-use nexus_core::{InstrumentDefinition, InstrumentReader, SampleReader, ZoneDefinition};
+use nexus_core::{InstrumentReader, SampleReader};
 use nexus_format_readers::{DecentSamplerReader, SfzReader, UniversalReader};
 use nexus_instrument_engine::FormatType;
 
@@ -407,13 +407,16 @@ pub fn run() {
                 )
                 .expect("Falha ao criar janela Win32");
 
+                // Mostrar a janela
+                let _ = ShowWindow(hwnd, SW_SHOW);
+
                 let config_dir = std::env::temp_dir().join("nexus-sampler");
                 let _ = std::fs::create_dir_all(&config_dir);
 
                 let app_state = Arc::new(Mutex::new(AppState::new(config_dir)));
 
                 info!("Inicializando COM para WebView2…");
-                unsafe { CoInitializeEx(None, COINIT_APARTMENTTHREADED).ok() };
+                let _ = CoInitializeEx(None, COINIT_APARTMENTTHREADED);
                 info!("Criando WebView2 host…");
                 let result = WebViewHost::builder().create_for_hwnd(
                     hwnd.0 as *mut std::ffi::c_void,
