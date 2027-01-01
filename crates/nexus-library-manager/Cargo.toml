@@ -7,4 +7,6 @@ edition = "2021"
 
 [dependencies]
 nexus-core = { workspace = true }
+nexus-instrument-engine = { workspace = true }
 rusqlite = { workspace = true }
+serde = { workspace = true, features = ["derive"] }

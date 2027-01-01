@@ -4,13 +4,15 @@
   import Sidebar from './lib/components/layout/Sidebar.svelte';
   import ContentArea from './lib/components/layout/ContentArea.svelte';
   import LibraryBrowser from './lib/components/library/LibraryBrowser.svelte';
+  import LibraryDetail from './lib/components/library/LibraryDetail.svelte';
   import {
     initLibraryService,
     loadLibraries,
-    loadInstrumentDetail,
+    loadInstrument,
     libraryState,
   } from './lib/stores/libraryStore.ts';
-  import { createMemoryLibraryService } from './lib/services/memoryAdapter.ts';
+  import { createTauriLibraryService } from './lib/services/tauriAdapter.ts';
+  import { createWebView2LibraryService } from './lib/services/webView2Adapter.ts';
 
   let active = 'play';
 
@@ -19,13 +21,13 @@
   }
 
   async function handleLibraryDblclick(libraryId: string) {
-    // Duplo clique em biblioteca → abrir detalhe via store
-    await loadLibraryDetail(libraryId);
+    // Duplo clique em biblioteca → abrir detalhe
+    await loadLibraries();
   }
 
   async function handleInstrumentLoad(instrumentId: string) {
-    // Duplo clique em instrumento → carregar no Play
-    await loadInstrumentDetail(instrumentId);
+    // Duplo clique em instrumento → carregar pela engine real
+    await loadInstrument(instrumentId);
     active = 'play';
   }
 
@@ -34,9 +36,36 @@
     console.log('Adicionar pasta de biblioteca');
   }
 
-  onMount(() => {
-    initLibraryService(createMemoryLibraryService());
-    loadLibraries();
+  // Detecta o ambiente: WebView2 (VST3) ou Tauri (Standalone)
+  function isWebView2Environment(): boolean {
+    return typeof window !== 'undefined' && !!window.chrome?.webview;
+  }
+
+  function isTauriEnvironment(): boolean {
+    return typeof window !== 'undefined' && !!(window as any).__TAURI__;
+  }
+
+  onMount(async () => {
+    let svc: import('./lib/services/libraryService.ts').LibraryService;
+
+    if (isWebView2Environment()) {
+      svc = createWebView2LibraryService();
+      console.log('Ambiente VST3 WebView2 detectado');
+    } else if (isTauriEnvironment()) {
+      svc = createTauriLibraryService();
+      console.log('Ambiente Standalone Tauri detectado');
+    } else {
+      // Ambiente de desenvolvimento (navegador sem adaptador real)
+      // Não usar memoryAdapter em produção. Apresentar erro explícito.
+      console.error(
+        'Nenhum adaptador real disponível (Tauri ou WebView2). ' +
+        'O frontend requer Standalone (Tauri) ou VST3 (WebView2) para funcionar.'
+      );
+      return;
+    }
+
+    initLibraryService(svc);
+    await loadLibraries();
   });
 </script>
 
@@ -45,11 +74,22 @@
   <div class="flex-1 flex overflow-hidden">
     <Sidebar active={active} onNavigate={onNavigate} />
     {#if active === 'library'}
-      <LibraryBrowser
-        onLibraryDblclick={handleLibraryDblclick}
-        onAddLibrary={handleAddLibrary}
-        onInstrumentLoad={handleInstrumentLoad}
-      />
+      {#if libraryState.activeInstrument}
+        <LibraryDetail
+          library={libraryState.activeInstrument as any}
+          instruments={[]}
+          onInstrumentLoad={handleInstrumentLoad}
+          onBack={() => {}}
+          loading={libraryState.loadState.status === 'loading'}
+          error={libraryState.loadState.error}
+        />
+      {:else}
+        <LibraryBrowser
+          onLibraryDblclick={handleLibraryDblclick}
+          onAddLibrary={handleAddLibrary}
+          onInstrumentLoad={handleInstrumentLoad}
+        />
+      {/if}
     {:else}
       <ContentArea active={active} />
     {/if}

@@ -1,0 +1,29 @@
+# nexus-tauri-app - Tauri host for NEXUS Sampler Standalone frontend
+
+[package]
+name = "nexus-tauri-app"
+description = "Tauri application host for NEXUS Sampler Standalone (Svelte frontend)"
+edition = "2021"
+
+[[bin]]
+name = "nexus_sampler_tauri"
+path = "src/main.rs"
+
+[dependencies]
+nexus-core = { workspace = true }
+nexus-audio-engine = { workspace = true }
+nexus-sample-engine = { workspace = true }
+nexus-instrument-engine = { workspace = true }
+nexus-format-readers = { workspace = true }
+nexus-library-manager = { workspace = true }
+nexus-settings = { workspace = true }
+nexus-midi-engine = { workspace = true }
+tauri = { workspace = true }
+tauri-build = { workspace = true }
+serde = { workspace = true, features = ["derive"] }
+serde_json = { workspace = true }
+crossbeam-channel = { workspace = true }
+atomic-float = { workspace = true }
+
+[build-dependencies]
+tauri-build = { workspace = true }

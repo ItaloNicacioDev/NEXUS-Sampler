@@ -1,0 +1,30 @@
+# nexus-webview-host - Host WebView2 nativo para NEXUS Sampler Standalone
+
+[package]
+name = "nexus_webview_host"
+description = "WebView2 host for NEXUS Sampler Standalone (Svelte frontend)"
+version = "0.1.0"
+edition = "2021"
+
+[[bin]]
+name = "nexus_sampler_standalone"
+path = "src/main.rs"
+
+[dependencies]
+nexus-core = { workspace = true }
+nexus-audio-engine = { workspace = true }
+nexus-sample-engine = { workspace = true }
+nexus-instrument-engine = { workspace = true }
+nexus-format-readers = { workspace = true }
+nexus-library-manager = { workspace = true }
+nexus-settings = { workspace = true }
+nexus-midi-engine = { workspace = true }
+windows-webview = { workspace = true }
+windows-core = { workspace = true }
+windows = { version = "0.101", features = ["Win32_Foundation", "Win32_System_LibraryLoader", "Win32_UI_WindowsAndMessaging", "Win32_Graphics_Gdi"] }
+log = { workspace = true }
+env_logger = { workspace = true }
+serde = { workspace = true, features = ["derive"] }
+serde_json = { workspace = true }
+crossbeam-channel = { workspace = true }
+atomic-float = { workspace = true }
