@@ -1,0 +1,61 @@
+{
+  "$schema": "https://api.tauri.app/xsd/json",
+  "productName": "NEXUS Sampler",
+  "version": "0.1.0",
+  "identifier": "com.nexus-sampler.app",
+  "build": {
+    "beforeDevCommand": "npm run dev",
+    "beforeBuildCommand": "npm run build",
+    "devPath": "http://localhost:5173",
+    "distDir": "../../frontend/build",
+    "withGlobalTauri": false
+  },
+  "app": {
+    "windows": [
+      {
+        "title": "NEXUS Sampler",
+        "width": 1280,
+        "height": 720,
+        "minWidth": 960,
+        "minHeight": 540,
+        "resizable": true,
+        "fullscreen": false
+      }
+    ],
+    "security": {
+      "csp": null
+    }
+  },
+  "bundle": {
+    "active": true,
+    "targets": "all",
+    "icon": [
+      "icons/32x32.png",
+      "icons/128x128.png",
+      "icons/128x128@2x.png",
+      "icons/icon.icns",
+      "icons/icon.ico"
+    ]
+  },
+  "allowlist": {
+    "all": false,
+    "shell": {
+      "open": false
+    },
+    "fs": {
+      "all": false,
+      "readFile": true,
+      "readDir": true,
+      "copyFile": true,
+      "createDir": true,
+      "writeFile": true
+    },
+    "dialog": {
+      "open": true,
+      "save": true
+    },
+    "path": {
+      "all": true
+    }
+  }
+}
