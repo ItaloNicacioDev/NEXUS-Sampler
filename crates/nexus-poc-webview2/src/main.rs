@@ -52,32 +52,37 @@ fn main() {
 
     let result = WebViewWindow::new("NEXUS Sampler — WebView2 POC")
         .size(900, 700)
-        .run(move |host| {
-            info!("WebView2 host criado. Navegando para HTML local…");
+        .run(move |host| -> Result<(), windows_webview::Error> {
+            info!("WebView2 host criado. Navegando para HTML embutido…");
 
-            // Salva HTML em arquivo temporário e navega para file:///
-            let temp_dir = std::env::temp_dir().join("nexus-poc-webview2");
-            let _ = std::fs::create_dir_all(&temp_dir);
-            let html_path = temp_dir.join("index.html");
-            if let Err(e) = std::fs::write(&html_path, html) {
-                error!("Falha ao escrever HTML temporário: {e}");
-                return;
-            }
-            let url = format!("file:///{}", html_path.to_string_lossy().replace('\\', "/"));
-            info!("Navegando para: {}", url);
-
-            if let Err(e) = host.webview().navigate(&url) {
-                error!("Falha ao navegar: {:?}", e);
+            // Navega para HTML embutido (sem arquivo temporário).
+            if let Err(e) = host.webview().navigate_to_string(html) {
+                error!("Falha ao navegar para HTML: {:?}", e);
+                return Err(e);
             }
 
-            // Comunicação JS -> Rust: registrar handler de mensagens.
-            // O host expõe um mecanismo para receber postMessage do JS.
-            let _ = host.on_message(move |message| {
-                info!("Mensagem recebida do JS: {:?}", message);
+            // Comunicação JS -> Rust: quando a página chama postMessage.
+            let registration = host.webview().on_web_message_received(move |args| {
+                // args: WebMessageReceivedArgs — obter dados como string.
+                let data = match args.try_get_data_as_string() {
+                    Ok(Some(s)) => s,
+                    Ok(None) => "<vazio>".to_string(),
+                    Err(e) => {
+                        error!("Falha ao ler mensagem do JS: {:?}", e);
+                        return;
+                    }
+                };
+                info!("Mensagem recebida do JS: {}", data);
+
                 // Echo de volta para o JS (Rust -> JS).
-                let _ = host.webview().post_message(message);
+                if let Err(e) = host.webview().post_web_message_as_json(&data) {
+                    error!("Falha ao enviar resposta para JS: {:?}", e);
+                }
             });
-        });
+            host.retain(registration);
+
+            Ok(())
+        })?;
 
     if let Err(e) = result {
         error!("POC WebView2 falhou: {:?}", e);
