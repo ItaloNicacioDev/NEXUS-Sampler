@@ -20,6 +20,7 @@ use serde_json::{json, Value};
 use std::sync::{Arc, Mutex};
 use std::thread;
 use windows::Win32::Foundation::{HINSTANCE, HWND, LPARAM, LRESULT, WPARAM};
+use windows::Win32::System::Com::{CoInitializeEx, COINIT_APARTMENTTHREADED};
 use windows::Win32::System::LibraryLoader::GetModuleHandleW;
 use windows::Win32::UI::WindowsAndMessaging::{
     CreateWindowExW, DefWindowProcW, DispatchMessageW, GetMessageW, PostQuitMessage,
@@ -411,6 +412,8 @@ pub fn run() {
 
                 let app_state = Arc::new(Mutex::new(AppState::new(config_dir)));
 
+                info!("Inicializando COM para WebView2…");
+                unsafe { CoInitializeEx(None, COINIT_APARTMENTTHREADED).ok() };
                 info!("Criando WebView2 host…");
                 let result = WebViewHost::builder().create_for_hwnd(
                     hwnd.0 as *mut std::ffi::c_void,
