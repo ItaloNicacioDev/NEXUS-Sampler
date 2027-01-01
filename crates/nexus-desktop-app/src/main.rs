@@ -1,7 +1,11 @@
-//! Entry point para o NEXUS Sampler Standalone (Tauri + Svelte frontend).
+//! Entry point para o NEXUS Sampler Standalone (WebView2 + Svelte frontend).
 //!
-//! Delega toda a inicialização para `nexus_desktop_app::run()`.
+//! Inicializa o aplicativo standalone com interface Svelte hospedada pelo
+//! WebView2 (via nexus-webview-host). O egui continua disponível como
+//! fallback, mas não é mais a interface padrão do Standalone.
+
+use nexus_webview_host::AppState;
 
 fn main() {
-    nexus_desktop_app::run().expect("error while running tauri application");
+    nexus_webview_host::run();
 }
