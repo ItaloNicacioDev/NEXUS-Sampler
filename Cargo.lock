@@ -2915,8 +2915,10 @@ dependencies = [
 name = "nexus_poc_webview2"
 version = "0.1.0"
 dependencies = [
+ "atomic_float",
  "env_logger",
  "log",
+ "serde_json",
  "windows-core 0.101.0",
  "windows-webview",
 ]
