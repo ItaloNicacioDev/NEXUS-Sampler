@@ -314,7 +314,7 @@ impl Theme {
 
     /// Traço de borda para elemento focado.
     pub fn focused_stroke(&self) -> Stroke {
-        Stroke::new(1.5, self.border_focused)
+        Stroke::new(1.5_f32, self.border_focused)
     }
 }
 
