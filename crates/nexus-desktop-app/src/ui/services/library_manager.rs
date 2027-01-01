@@ -114,7 +114,12 @@ impl LibraryManager {
         let mut added = 0usize;
         for path in instrument_paths {
             // Skip duplicate files (same path already registered)
-            if self.collection.instruments.iter().any(|i| i.file_path == path) {
+            if self
+                .collection
+                .instruments
+                .iter()
+                .any(|i| i.file_path == path)
+            {
                 continue;
             }
             let path_str = path.to_string_lossy().to_string();

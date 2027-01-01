@@ -151,14 +151,16 @@ mod tests {
     fn find_cover_in_root() {
         let temp_dir = std::env::temp_dir().join("nexus_cover_test_root");
         let _ = fs::remove_dir_all(&temp_dir);
-        make_temp_tree(
-            &temp_dir,
-            &[("cover.jpg", ""), ("other.txt", "")],
-        );
+        make_temp_tree(&temp_dir, &[("cover.jpg", ""), ("other.txt", "")]);
         let result = find_best_cover(&temp_dir);
         assert!(result.is_some());
         let path = result.unwrap();
-        assert!(path.file_name().unwrap().to_str().unwrap().contains("cover"));
+        assert!(path
+            .file_name()
+            .unwrap()
+            .to_str()
+            .unwrap()
+            .contains("cover"));
         let _ = fs::remove_dir_all(&temp_dir);
     }
 
@@ -166,13 +168,7 @@ mod tests {
     fn find_cover_in_subfolder_depth_2() {
         let temp_dir = std::env::temp_dir().join("nexus_cover_test_sub");
         let _ = fs::remove_dir_all(&temp_dir);
-        make_temp_tree(
-            &temp_dir,
-            &[
-                ("Artwork/cover.png", ""),
-                ("readme.txt", ""),
-            ],
-        );
+        make_temp_tree(&temp_dir, &[("Artwork/cover.png", ""), ("readme.txt", "")]);
         let result = find_best_cover(&temp_dir);
         assert!(result.is_some());
         let path = result.unwrap();
@@ -202,10 +198,7 @@ mod tests {
     fn prioritizes_cover_over_artwork() {
         let temp_dir = std::env::temp_dir().join("nexus_cover_test_prio");
         let _ = fs::remove_dir_all(&temp_dir);
-        make_temp_tree(
-            &temp_dir,
-            &[("artwork_main.jpg", ""), ("cover.png", "")],
-        );
+        make_temp_tree(&temp_dir, &[("artwork_main.jpg", ""), ("cover.png", "")]);
         let result = find_best_cover(&temp_dir);
         assert!(result.is_some());
         let path = result.unwrap();

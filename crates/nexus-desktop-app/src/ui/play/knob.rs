@@ -69,7 +69,8 @@ impl Knob {
                 let dy = pos.y - self.drag_start_y;
                 let shift = ui.input(|i| i.modifiers.shift);
                 let sensitivity = if shift { 0.001 } else { 0.005 };
-                let mut new_value = self.drag_start_value - dy * sensitivity * (self.max - self.min);
+                let mut new_value =
+                    self.drag_start_value - dy * sensitivity * (self.max - self.min);
                 new_value = new_value.clamp(self.min, self.max);
                 if (new_value - self.value).abs() > 0.0001 {
                     self.value = new_value;
@@ -109,7 +110,8 @@ impl Knob {
 
         // Value arc (270°, começa a 135°) desenhado em segmentos
         let start_angle = std::f32::consts::FRAC_PI_4 * 3.0;
-        let sweep = std::f32::consts::PI * 1.5
+        let sweep = std::f32::consts::PI
+            * 1.5
             * (((self.value - self.min) / (self.max - self.min)).clamp(0.0, 1.0));
         if sweep > 0.0 {
             let steps = 24;
@@ -128,7 +130,10 @@ impl Knob {
         let pointer_angle = start_angle + sweep;
         let dir = egui::Vec2::new(pointer_angle.cos(), pointer_angle.sin());
         painter.line_segment(
-            [knob_center + dir * 6.0, knob_center + dir * (knob_radius - 4.0)],
+            [
+                knob_center + dir * 6.0,
+                knob_center + dir * (knob_radius - 4.0),
+            ],
             egui::Stroke::new(2.0_f32, theme.accent),
         );
 

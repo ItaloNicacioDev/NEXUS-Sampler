@@ -12,8 +12,8 @@
 //! `std::thread::spawn`, evitando congelamento da interface.
 //! Zero IPC na thread de áudio.
 
-mod state;
 mod commands;
+mod state;
 
 use log::{error, info};
 use serde_json::{json, Value};
@@ -23,15 +23,15 @@ use windows::Win32::Foundation::{HINSTANCE, HWND, LPARAM, LRESULT, WPARAM};
 use windows::Win32::System::LibraryLoader::GetModuleHandleW;
 use windows::Win32::UI::WindowsAndMessaging::{
     CreateWindowExW, DefWindowProcW, DispatchMessageW, GetMessageW, PostQuitMessage,
-    RegisterClassW, TranslateMessage, WM_DESTROY, WM_SIZE, WNDCLASSW,
-    CW_USEDEFAULT, MSG, WS_OVERLAPPEDWINDOW,
+    RegisterClassW, TranslateMessage, CW_USEDEFAULT, MSG, WM_DESTROY, WM_SIZE, WNDCLASSW,
+    WS_OVERLAPPEDWINDOW,
 };
 use windows_core::PCWSTR;
 use windows_webview::WebViewHost;
 
 use nexus_core::{InstrumentDefinition, InstrumentReader, SampleReader, ZoneDefinition};
-use nexus_instrument_engine::FormatType;
 use nexus_format_readers::{DecentSamplerReader, SfzReader, UniversalReader};
+use nexus_instrument_engine::FormatType;
 
 // Re-exporta o AppState real definido em state.rs
 pub use state::AppState;
@@ -61,7 +61,10 @@ pub fn build_webview_response(request_id: &str, command_type: &str, result: Valu
 
     if ok {
         let mut response = serde_json::Map::new();
-        response.insert("requestId".to_string(), Value::String(request_id.to_string()));
+        response.insert(
+            "requestId".to_string(),
+            Value::String(request_id.to_string()),
+        );
 
         match command_type {
             "nexus_list_libraries" => {
@@ -94,16 +97,14 @@ pub fn build_webview_response(request_id: &str, command_type: &str, result: Valu
                     response.insert("instruments".to_string(), Value::Array(arr));
                 }
             }
-            "nexus_get_cover_url" => {
-                match &data {
-                    Some(Value::String(url)) => {
-                        response.insert("coverUrl".to_string(), Value::String(url.clone()));
-                    }
-                    _ => {
-                        response.insert("coverUrl".to_string(), Value::Null);
-                    }
+            "nexus_get_cover_url" => match &data {
+                Some(Value::String(url)) => {
+                    response.insert("coverUrl".to_string(), Value::String(url.clone()));
                 }
-            }
+                _ => {
+                    response.insert("coverUrl".to_string(), Value::Null);
+                }
+            },
             _ => {}
         }
 
@@ -152,9 +153,10 @@ pub fn execute_command(
             let params_clone = params.clone();
             match thread::spawn(move || {
                 // Ler parâmetros antes de qualquer lock
-                let req: commands::LoadInstrumentRequest =
-                    serde_json::from_value(params_clone.get("path").cloned().unwrap_or(Value::Null))
-                        .unwrap_or_default();
+                let req: commands::LoadInstrumentRequest = serde_json::from_value(
+                    params_clone.get("path").cloned().unwrap_or(Value::Null),
+                )
+                .unwrap_or_default();
 
                 // Verificar existência do arquivo (filesystem, fora do lock)
                 let path = std::path::Path::new(&req.path);
@@ -202,75 +204,73 @@ pub fn execute_command(
                         nexus_instrument_engine::FormatType::Wav
                         | nexus_instrument_engine::FormatType::Aiff
                         | nexus_instrument_engine::FormatType::Flac,
-                    ) => {
-                        match nexus_format_readers::UniversalReader::open(&req.path) {
-                            Ok(mut reader) => match reader.read_metadata() {
-                                Ok(_metadata) => {
-                                    let name = path
-                                        .file_name()
-                                        .and_then(|n| n.to_str())
-                                        .unwrap_or("Unknown")
-                                        .to_string();
-                                    let category = match format {
-                                        Some(
-                                            nexus_instrument_engine::FormatType::Wav,
-                                        ) => Some("WAV".to_string()),
-                                        Some(
-                                            nexus_instrument_engine::FormatType::Aiff,
-                                        ) => Some("AIFF".to_string()),
-                                        Some(
-                                            nexus_instrument_engine::FormatType::Flac,
-                                        ) => Some("FLAC".to_string()),
-                                        _ => None,
-                                    };
-                                    let zones = vec![nexus_core::ZoneDefinition {
-                                        name: Some(format!("{} (zona)", name)),
-                                        lokey: 0,
-                                        hikey: 127,
-                                        lovel: 0,
-                                        hivel: 127,
-                                        pitch_keycenter: 60,
-                                        sample_path: req.path.clone(),
-                                        sample_offset_frames: 0,
-                                        sample_length_frames: None,
-                                        loop_start: None,
-                                        loop_end: None,
-                                        articulation: None,
-                                        round_robin_group: None,
-                                        keyswitch_note: None,
-                                    }];
-                                    nexus_core::InstrumentDefinition {
-                                        name,
-                                        author: None,
-                                        vendor: None,
-                                        category,
-                                        product_id: None,
-                                        zones,
-                                        articulations: vec![],
-                                        velocity_layers: vec![],
-                                        round_robin_groups: vec![],
-                                        keyswitches: vec![],
-                                        envelopes: vec![],
-                                        filters: vec![],
-                                        cc_mappings: vec![],
-                                        playback_params: Default::default(),
+                    ) => match nexus_format_readers::UniversalReader::open(&req.path) {
+                        Ok(mut reader) => match reader.read_metadata() {
+                            Ok(_metadata) => {
+                                let name = path
+                                    .file_name()
+                                    .and_then(|n| n.to_str())
+                                    .unwrap_or("Unknown")
+                                    .to_string();
+                                let category = match format {
+                                    Some(nexus_instrument_engine::FormatType::Wav) => {
+                                        Some("WAV".to_string())
                                     }
+                                    Some(nexus_instrument_engine::FormatType::Aiff) => {
+                                        Some("AIFF".to_string())
+                                    }
+                                    Some(nexus_instrument_engine::FormatType::Flac) => {
+                                        Some("FLAC".to_string())
+                                    }
+                                    _ => None,
+                                };
+                                let zones = vec![nexus_core::ZoneDefinition {
+                                    name: Some(format!("{} (zona)", name)),
+                                    lokey: 0,
+                                    hikey: 127,
+                                    lovel: 0,
+                                    hivel: 127,
+                                    pitch_keycenter: 60,
+                                    sample_path: req.path.clone(),
+                                    sample_offset_frames: 0,
+                                    sample_length_frames: None,
+                                    loop_start: None,
+                                    loop_end: None,
+                                    articulation: None,
+                                    round_robin_group: None,
+                                    keyswitch_note: None,
+                                }];
+                                nexus_core::InstrumentDefinition {
+                                    name,
+                                    author: None,
+                                    vendor: None,
+                                    category,
+                                    product_id: None,
+                                    zones,
+                                    articulations: vec![],
+                                    velocity_layers: vec![],
+                                    round_robin_groups: vec![],
+                                    keyswitches: vec![],
+                                    envelopes: vec![],
+                                    filters: vec![],
+                                    cc_mappings: vec![],
+                                    playback_params: Default::default(),
                                 }
-                                Err(e) => {
-                                    return commands::to_json_response_err(format!(
-                                        "Falha ao ler metadados: {}",
-                                        e
-                                    ));
-                                }
-                            },
+                            }
                             Err(e) => {
                                 return commands::to_json_response_err(format!(
-                                    "Falha ao abrir arquivo: {}",
+                                    "Falha ao ler metadados: {}",
                                     e
                                 ));
                             }
+                        },
+                        Err(e) => {
+                            return commands::to_json_response_err(format!(
+                                "Falha ao abrir arquivo: {}",
+                                e
+                            ));
                         }
-                    }
+                    },
                     other => {
                         let name = path
                             .file_name()
@@ -283,16 +283,16 @@ pub fn execute_command(
                             author: None,
                             vendor: None,
                             category,
-                                        product_id: None,
-                                        zones: vec![],
-                                        articulations: vec![],
-                                        velocity_layers: vec![],
-                                        round_robin_groups: vec![],
-                                        keyswitches: vec![],
-                                        envelopes: vec![],
-                                        filters: vec![],
-                                        cc_mappings: vec![],
-                                        playback_params: Default::default(),
+                            product_id: None,
+                            zones: vec![],
+                            articulations: vec![],
+                            velocity_layers: vec![],
+                            round_robin_groups: vec![],
+                            keyswitches: vec![],
+                            envelopes: vec![],
+                            filters: vec![],
+                            cc_mappings: vec![],
+                            playback_params: Default::default(),
                         }
                     }
                 };
@@ -302,10 +302,7 @@ pub fn execute_command(
                 let mut engine = state.instrument_engine.lock().unwrap();
                 let inst_id = engine.register_instrument(def_result.clone());
                 if let Err(e) = engine.map_instrument_zones(inst_id) {
-                    return commands::to_json_response_err(format!(
-                        "Falha ao mapear zonas: {}",
-                        e
-                    ));
+                    return commands::to_json_response_err(format!("Falha ao mapear zonas: {}", e));
                 }
 
                 // Atualizar instrumento ativo (lock breve)
@@ -326,9 +323,13 @@ pub fn execute_command(
                     "ccMappings": def_result.cc_mappings,
                     "playbackParams": def_result.playback_params,
                 }))
-            }).join() {
+            })
+            .join()
+            {
                 Ok(result) => result,
-                Err(_) => commands::to_json_response_err("Falha interna ao executar comando".to_string()),
+                Err(_) => {
+                    commands::to_json_response_err("Falha interna ao executar comando".to_string())
+                }
             }
         }
         "nexus_add_library_directory" => {
@@ -374,7 +375,8 @@ pub fn run() {
     unsafe {
         match GetModuleHandleW(None) {
             Ok(hinstance) => {
-                let class_name = PCWSTR::from_raw("NEXUSSamplerStandaloneClass".as_ptr() as *const u16);
+                let class_name =
+                    PCWSTR::from_raw("NEXUSSamplerStandaloneClass".as_ptr() as *const u16);
 
                 let wc = WNDCLASSW {
                     lpfnWndProc: Some(wndproc),
@@ -397,7 +399,8 @@ pub fn run() {
                     None,
                     Some(HINSTANCE(hinstance.0)),
                     None,
-                ).expect("Falha ao criar janela Win32");
+                )
+                .expect("Falha ao criar janela Win32");
 
                 let config_dir = std::env::temp_dir().join("nexus-sampler");
                 let _ = std::fs::create_dir_all(&config_dir);
@@ -529,20 +532,13 @@ fn hwnd_client_size(hwnd: HWND) -> (i32, i32) {
     }
 }
 
-unsafe extern "system" fn wndproc(
-    hwnd: HWND,
-    msg: u32,
-    wparam: WPARAM,
-    lparam: LPARAM,
-) -> LRESULT {
+unsafe extern "system" fn wndproc(hwnd: HWND, msg: u32, wparam: WPARAM, lparam: LPARAM) -> LRESULT {
     match msg {
         WM_DESTROY => {
             PostQuitMessage(0);
             LRESULT(0)
         }
-        WM_SIZE => {
-            LRESULT(0)
-        }
+        WM_SIZE => LRESULT(0),
         _ => DefWindowProcW(hwnd, msg, wparam, lparam),
     }
 }

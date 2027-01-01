@@ -192,8 +192,8 @@ impl Theme {
     pub fn dark() -> Self {
         Self {
             variant: ThemeVariant::Dark,
-            bg_main: Color32::from_rgb(0x12, 0x12, 0x14),   // #121214
-            bg_panel: Color32::from_rgb(0x1A, 0x1A, 0x1E),  // #1A1A1E
+            bg_main: Color32::from_rgb(0x12, 0x12, 0x14), // #121214
+            bg_panel: Color32::from_rgb(0x1A, 0x1A, 0x1E), // #1A1A1E
             bg_active: Color32::from_rgb(0x22, 0x22, 0x28), // #222228
             bg_hover: Color32::from_rgb(0x2A, 0x2A, 0x31),
             bg_surface: Color32::from_rgb(0x1A, 0x1A, 0x1E),
@@ -203,7 +203,7 @@ impl Theme {
             text_primary: Color32::from_rgb(0xED, 0xED, 0xF0), // #EDEDF0
             text_secondary: Color32::from_rgb(0x9A, 0x9A, 0xA5), // #9A9AA5
             text_disabled: Color32::from_rgb(0x6A, 0x6A, 0x72),
-            accent: Color32::from_rgb(0x4F, 0xA3, 0xFF),    // #4FA3FF
+            accent: Color32::from_rgb(0x4F, 0xA3, 0xFF), // #4FA3FF
             accent_hover: Color32::from_rgb(0x74, 0xB5, 0xFF),
             success: Color32::from_rgb(0x5F, 0xC9, 0x7C),
             warning: Color32::from_rgb(0xE0, 0xB4, 0x5C),

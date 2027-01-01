@@ -85,11 +85,7 @@ impl LibraryItem {
                 Color32::WHITE,
             );
         } else {
-            painter.rect_stroke(
-                cover_rect,
-                8.0,
-                egui::Stroke::new(1.0_f32, theme.border),
-            );
+            painter.rect_stroke(cover_rect, 8.0, egui::Stroke::new(1.0_f32, theme.border));
             let icon = match self.instrument.format.as_str() {
                 "SFZ" => "SFZ",
                 "NKI" | "NKM" | "NKC" | "NKX" | "NCW" | "NICNT" => "K",

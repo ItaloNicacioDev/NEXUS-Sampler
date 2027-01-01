@@ -114,9 +114,9 @@ impl CoverDownloader {
         }
 
         // Valida URL
-        let parsed_url: reqwest::Url = url.parse().map_err(|_| {
-            CoverDownloadError::InvalidUrl(url.to_string())
-        })?;
+        let parsed_url: reqwest::Url = url
+            .parse()
+            .map_err(|_| CoverDownloadError::InvalidUrl(url.to_string()))?;
 
         // Baixa o conteúdo
         let response = self.client.get(parsed_url).send()?;

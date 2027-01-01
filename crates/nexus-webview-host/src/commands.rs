@@ -103,7 +103,10 @@ pub fn nexus_list_libraries(state: &MutexGuard<'_, AppState>) -> Value {
     let mut libs: Vec<Value> = Vec::new();
 
     for lib in &lm.collection.libraries {
-        let cover_path = lib.cover_path.as_ref().map(|p| p.to_string_lossy().to_string());
+        let cover_path = lib
+            .cover_path
+            .as_ref()
+            .map(|p| p.to_string_lossy().to_string());
         libs.push(json!({
             "id": lib.id,
             "name": lib.name,
@@ -127,7 +130,10 @@ pub fn nexus_get_library(state: &MutexGuard<'_, AppState>, params: Value) -> Val
 
     let lm = state.library_manager.lock().unwrap();
     if let Some(lib) = lm.collection.libraries.iter().find(|l| l.id == id) {
-        let cover_path = lib.cover_path.as_ref().map(|p| p.to_string_lossy().to_string());
+        let cover_path = lib
+            .cover_path
+            .as_ref()
+            .map(|p| p.to_string_lossy().to_string());
         to_json_response_ok(json!({
             "id": lib.id,
             "name": lib.name,
@@ -193,18 +199,12 @@ pub fn nexus_get_instrument(state: &MutexGuard<'_, AppState>, params: Value) -> 
 /// Esta função é mantida para compatibilidade, mas a execução real no
 /// dispatcher WebView2 (lib.rs) usa thread::spawn para não bloquear a
 /// interface. A lógica de parsing está centralizada no dispatcher.
-pub fn nexus_load_instrument_by_path(
-    _state: &MutexGuard<'_, AppState>,
-    _params: Value,
-) -> Value {
+pub fn nexus_load_instrument_by_path(_state: &MutexGuard<'_, AppState>, _params: Value) -> Value {
     to_json_response_err("Use o dispatcher WebView2 para carregar instrumentos".to_string())
 }
 
 /// Adiciona um diretório de biblioteca.
-pub fn nexus_add_library_directory(
-    state: &MutexGuard<'_, AppState>,
-    params: Value,
-) -> Value {
+pub fn nexus_add_library_directory(state: &MutexGuard<'_, AppState>, params: Value) -> Value {
     let req: AddLibraryDirectoryRequest = serde_json::from_value(params).unwrap_or_default();
     let path_buf = PathBuf::from(&req.path);
 
@@ -291,7 +291,12 @@ pub fn nexus_get_cover_url(state: &MutexGuard<'_, AppState>, params: Value) -> V
     let req: GetCoverUrlRequest = serde_json::from_value(params).unwrap_or_default();
 
     let lm = state.library_manager.lock().unwrap();
-    if let Some(lib) = lm.collection.libraries.iter().find(|l| l.id == req.library_id) {
+    if let Some(lib) = lm
+        .collection
+        .libraries
+        .iter()
+        .find(|l| l.id == req.library_id)
+    {
         if let Some(cover_path) = &lib.cover_path {
             if cover_path.exists() {
                 return to_json_response_ok(Some(format!(

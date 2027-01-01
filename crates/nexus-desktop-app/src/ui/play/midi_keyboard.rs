@@ -204,8 +204,11 @@ impl MidiKeyboard {
                             Self::category_color(key.category, theme)
                         };
                         ui.painter().rect_filled(rect, 2.0, color);
-                        ui.painter()
-                            .rect_stroke(rect, 2.0, egui::Stroke::new(1.0_f32, theme.border));
+                        ui.painter().rect_stroke(
+                            rect,
+                            2.0,
+                            egui::Stroke::new(1.0_f32, theme.border),
+                        );
 
                         if response.clicked() {
                             clicked_notes.push((key.note, true));

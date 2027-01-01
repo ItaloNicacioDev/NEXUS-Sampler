@@ -13,8 +13,8 @@
 
 pub mod vst3_editor;
 pub mod vst3_ffi;
-pub mod webview2_host;
 mod vst3_plugin;
+pub mod webview2_host;
 pub use vst3_plugin::StereoBus;
 
 use crate::vst3_plugin::{NexusController, NexusProcessor};
@@ -341,7 +341,12 @@ impl PluginInstance {
     }
 
     pub fn process_multi_output(&mut self, buffers: &mut [&mut [Sample]], _num_channels: u32) {
-        let len = buffers.iter().map(|b| b.len()).min().unwrap_or(0).min(self.left_buffer.len());
+        let len = buffers
+            .iter()
+            .map(|b| b.len())
+            .min()
+            .unwrap_or(0)
+            .min(self.left_buffer.len());
 
         // Preenche buffers pr?-alocados com sil?ncio
         for buf in buffers.iter_mut() {
@@ -369,8 +374,12 @@ impl PluginInstance {
             let sample = self.left_buffer[i];
             for (bus_idx, buf) in buffers.iter_mut().enumerate() {
                 let bus = &self.output_buses[bus_idx];
-                if bus.is_muted() { continue; }
-                if any_solo && !bus.is_soloed() { continue; }
+                if bus.is_muted() {
+                    continue;
+                }
+                if any_solo && !bus.is_soloed() {
+                    continue;
+                }
 
                 // Aplica ganho da barra
                 let bus_gain = bus.gain_value();
@@ -382,24 +391,6 @@ impl PluginInstance {
             }
         }
     }
-
-
-
-
-
-
-
-
-
-
-
-
-
-
-
-
-
-
 
     /// Processa um buffer de ?udio gen?rico (mantido para compatibilidade com C API).
     /// N?O aloca, N?O faz I/O de disco, N?O bloqueia.
@@ -1230,4 +1221,3 @@ mod tests {
         std::fs::write(path, &wav).unwrap();
     }
 }
-

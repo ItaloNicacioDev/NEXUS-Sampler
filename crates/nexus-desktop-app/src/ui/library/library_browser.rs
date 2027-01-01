@@ -99,8 +99,11 @@ impl LibraryBrowser {
         let is_empty = categories.is_empty();
         for cat in categories {
             if ui.button(&cat.name).clicked() {
-                self.state =
-                    LibraryBrowserState::Instrument(creator_id.to_string(), library_id.to_string(), cat.id.clone());
+                self.state = LibraryBrowserState::Instrument(
+                    creator_id.to_string(),
+                    library_id.to_string(),
+                    cat.id.clone(),
+                );
             }
         }
         if is_empty {

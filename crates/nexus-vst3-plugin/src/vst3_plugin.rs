@@ -16,7 +16,7 @@ use crate::vst3_ffi::{
     PClassInfo, ParamInfo, Tresult, Tribool, CATEGORY_INSTRUMENT, CLASS_ID_CONTROLLER,
     CLASS_ID_FACTORY, CLASS_ID_PROCESSOR,
 };
-use crate::{PluginInstance, PLUGIN_NAME, PLUGIN_VENDOR, PLUGIN_VERSION, Sample};
+use crate::{PluginInstance, Sample, PLUGIN_NAME, PLUGIN_VENDOR, PLUGIN_VERSION};
 use std::sync::atomic::{AtomicU32, Ordering};
 
 // ============================================================================
@@ -68,7 +68,8 @@ impl StereoBus {
     }
 
     pub fn set_mute(&self, muted: bool) {
-        self.mute.store(if muted { 1.0 } else { 0.0 }, Ordering::Relaxed);
+        self.mute
+            .store(if muted { 1.0 } else { 0.0 }, Ordering::Relaxed);
     }
 
     pub fn is_soloed(&self) -> bool {
@@ -76,7 +77,8 @@ impl StereoBus {
     }
 
     pub fn set_solo(&self, soloed: bool) {
-        self.solo.store(if soloed { 1.0 } else { 0.0 }, Ordering::Relaxed);
+        self.solo
+            .store(if soloed { 1.0 } else { 0.0 }, Ordering::Relaxed);
     }
 
     pub fn is_routed_to_main(&self) -> bool {
@@ -84,7 +86,8 @@ impl StereoBus {
     }
 
     pub fn set_route_to_main(&self, route: bool) {
-        self.route_to_main.store(if route { 1.0 } else { 0.0 }, Ordering::Relaxed);
+        self.route_to_main
+            .store(if route { 1.0 } else { 0.0 }, Ordering::Relaxed);
     }
 }
 

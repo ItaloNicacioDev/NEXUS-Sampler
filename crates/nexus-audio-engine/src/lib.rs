@@ -43,16 +43,13 @@ pub enum VoiceState {
 pub struct AudioEngine {
     config: AudioEngineConfig,
     is_running: AtomicBool,
-    sample_rate: f32,
 }
 
 impl AudioEngine {
     pub fn new(config: AudioEngineConfig) -> Self {
-        let sample_rate = config.sample_rate as f32;
         Self {
             config,
             is_running: AtomicBool::new(false),
-            sample_rate,
         }
     }
 

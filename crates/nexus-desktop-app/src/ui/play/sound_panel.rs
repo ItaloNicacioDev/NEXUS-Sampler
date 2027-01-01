@@ -43,10 +43,7 @@ impl SoundBlock {
                             .color(theme.text_primary),
                     );
                     ui.separator();
-                    if ui
-                        .checkbox(&mut self.enabled, "")
-                        .clicked()
-                    {
+                    if ui.checkbox(&mut self.enabled, "").clicked() {
                         self.enabled = !self.enabled;
                     }
                 });

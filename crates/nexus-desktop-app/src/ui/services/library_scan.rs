@@ -201,7 +201,10 @@ mod tests {
         let mut total = 0usize;
         for _ in 0..200 {
             for msg in service.poll() {
-                if let ScanMessage::Completed { instrument_paths, .. } = msg {
+                if let ScanMessage::Completed {
+                    instrument_paths, ..
+                } = msg
+                {
                     total = instrument_paths.len();
                 }
             }

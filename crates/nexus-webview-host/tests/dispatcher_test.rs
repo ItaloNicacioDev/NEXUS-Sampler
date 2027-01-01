@@ -1,7 +1,7 @@
 //! Testes de integração para o dispatcher WebView2 ↔ Rust.
 //! Valida protocolo de comandos, tratamento de erros, requestId e concorrência.
 
-use nexus_webview_host::{execute_command, build_webview_response, AppState};
+use nexus_webview_host::{build_webview_response, execute_command, AppState};
 use serde_json::{json, Value};
 use std::sync::{Arc, Mutex};
 
@@ -68,7 +68,10 @@ fn test_list_libraries_estrutura_correta() {
     let response = build_webview_response("req_libs", "nexus_list_libraries", result);
 
     assert!(response.get("libraries").is_some());
-    let libraries = response.get("libraries").and_then(|v| v.as_array()).unwrap();
+    let libraries = response
+        .get("libraries")
+        .and_then(|v| v.as_array())
+        .unwrap();
     assert!(libraries.is_empty());
 }
 
@@ -119,7 +122,10 @@ fn test_list_instruments_retorna_array_vazio_estado_inicial() {
     let response = build_webview_response("req_inst", "nexus_list_instruments", result);
 
     assert!(response.get("instruments").is_some());
-    let instruments = response.get("instruments").and_then(|v| v.as_array()).unwrap();
+    let instruments = response
+        .get("instruments")
+        .and_then(|v| v.as_array())
+        .unwrap();
     assert!(instruments.is_empty());
 }
 

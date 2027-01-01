@@ -2,7 +2,6 @@
 //!
 //! Gerencia LibraryManager, InstrumentEngine, SampleEngine, Settings e
 ///  o instrumento ativo. Acessado pelos comandos WebView2.
-
 use nexus_instrument_engine::InstrumentEngine;
 use nexus_instrument_engine::InstrumentId;
 use nexus_library_manager::LibraryManager;
@@ -25,11 +24,7 @@ impl AppState {
         Self {
             library_manager: Mutex::new(LibraryManager::new()),
             instrument_engine: Mutex::new(InstrumentEngine::new()),
-            sample_engine: Mutex::new(SampleEngine::new(
-                48000,
-                64,
-                MemoryBudget::default(),
-            )),
+            sample_engine: Mutex::new(SampleEngine::new(48000, 64, MemoryBudget::default())),
             settings: Mutex::new(Settings::default()),
             config_dir,
             active_instrument_id: Mutex::new(None),

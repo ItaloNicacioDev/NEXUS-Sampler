@@ -175,7 +175,10 @@ mod tests {
         };
         manifest.insert(entry.clone());
         assert!(manifest.get("lib_1").is_some());
-        assert_eq!(manifest.get("lib_1").unwrap().library_name, "Symphonic Strings");
+        assert_eq!(
+            manifest.get("lib_1").unwrap().library_name,
+            "Symphonic Strings"
+        );
         assert_eq!(manifest.len(), 1);
     }
 

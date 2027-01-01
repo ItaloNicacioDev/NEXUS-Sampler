@@ -26,13 +26,9 @@ pub mod ui;
 
 use crate::ui::navigation::{AppTab, Navigation};
 use crate::ui::play::{
-    articulation_view::ArticulationView,
-    instrument_view::InstrumentView,
-    key_switch_visualizer::KeySwitchVisualizer,
-    library_grid::LibraryGrid,
-    midi_keyboard::MidiKeyboard,
-    midi_visualizer::MidiVisualizer,
-    parameter_panel::ParameterPanel,
+    articulation_view::ArticulationView, instrument_view::InstrumentView,
+    key_switch_visualizer::KeySwitchVisualizer, library_grid::LibraryGrid,
+    midi_keyboard::MidiKeyboard, midi_visualizer::MidiVisualizer, parameter_panel::ParameterPanel,
     sound_panel::SoundPanel,
 };
 use crate::ui::services::{
@@ -258,9 +254,7 @@ impl DesktopApp {
             format_textures: std::collections::HashMap::new(),
             format_textures_loaded: false,
 
-            cover_store: crate::ui::services::cover_store::CoverStore::new(
-                config_dir.clone(),
-            ),
+            cover_store: crate::ui::services::cover_store::CoverStore::new(config_dir.clone()),
         };
 
         // Ensure cover storage directories exist and load manifest.
@@ -454,7 +448,10 @@ impl DesktopApp {
         &mut self,
         port_index: usize,
     ) -> Result<(), Box<dyn std::error::Error>> {
-        let midi_engine = self.midi_engine.as_mut().ok_or("MIDI engine not initialized")?;
+        let midi_engine = self
+            .midi_engine
+            .as_mut()
+            .ok_or("MIDI engine not initialized")?;
         midi_engine.connect(port_index)?;
         self.selected_midi_port = midi_engine.selected_port_name();
         Ok(())
@@ -520,11 +517,8 @@ impl DesktopApp {
                             keyswitch_note: z.keyswitch_note,
                         })
                         .collect();
-                    let ks_notes: Vec<nexus_core::NoteNumber> = def
-                        .keyswitches
-                        .iter()
-                        .map(|k| k.note)
-                        .collect();
+                    let ks_notes: Vec<nexus_core::NoteNumber> =
+                        def.keyswitches.iter().map(|k| k.note).collect();
                     let note_range = if !zones.is_empty() {
                         let min = zones.iter().map(|z| z.lokey).min().unwrap_or(0);
                         let max = zones.iter().map(|z| z.hikey).max().unwrap_or(127);
@@ -566,10 +560,8 @@ impl DesktopApp {
             .and_then(|n| n.to_str())
             .unwrap_or("Pasta")
             .to_string();
-        self.notifications.info(format!(
-            "Varredurando \"{}\" em segundo plano…",
-            name
-        ));
+        self.notifications
+            .info(format!("Varredurando \"{}\" em segundo plano…", name));
     }
 
     fn hash_dir(&self, dir: &std::path::Path) -> u64 {
@@ -608,16 +600,16 @@ impl DesktopApp {
             .and_then(|e| e.to_str())
             .map(|e| e.to_uppercase());
 
-        let ext = cover_path.extension().and_then(|e| e.to_str()).unwrap_or("bin");
+        let ext = cover_path
+            .extension()
+            .and_then(|e| e.to_str())
+            .unwrap_or("bin");
         let format_dir = format.unwrap_or_default();
         let safe_format: String = format_dir
             .chars()
             .filter(|c| c.is_alphanumeric() || *c == '-' || *c == '_')
             .collect();
-        let dir = self
-            .cover_downloader
-            .covers_dir()
-            .join(&safe_format);
+        let dir = self.cover_downloader.covers_dir().join(&safe_format);
         let _ = std::fs::create_dir_all(&dir);
         let file_name = format!("{}.{}", lib_id, ext);
         let dest_path = dir.join(&file_name);
@@ -643,10 +635,7 @@ impl DesktopApp {
                     failure_reason: None,
                 };
 
-                let _ = self
-                    .cover_downloader
-                    .manifest_store
-                    .insert_entry(entry);
+                let _ = self.cover_downloader.manifest_store.insert_entry(entry);
 
                 if let Some(lib) = self
                     .library_manager
@@ -771,15 +760,13 @@ impl DesktopApp {
 
                     // Draw active tab background behind the actual button rect
                     let response = ui.add(
-                        egui::Button::new(
-                            egui::RichText::new(tab.label())
-                                .strong()
-                                .color(if is_active {
-                                    egui::Color32::WHITE
-                                } else {
-                                    theme.text_secondary
-                                }),
-                        )
+                        egui::Button::new(egui::RichText::new(tab.label()).strong().color(
+                            if is_active {
+                                egui::Color32::WHITE
+                            } else {
+                                theme.text_secondary
+                            },
+                        ))
                         .fill(if is_active {
                             theme.accent
                         } else {
@@ -851,10 +838,7 @@ impl DesktopApp {
 
         let dirs: Vec<PathBuf> = self.library_manager.library_dirs.clone();
         if dirs.is_empty() {
-            ui.label(
-                egui::RichText::new("Nenhuma pasta indexada")
-                    .color(theme.text_secondary),
-            );
+            ui.label(egui::RichText::new("Nenhuma pasta indexada").color(theme.text_secondary));
         } else {
             for dir in &dirs {
                 let dir_clone = dir.clone();
@@ -905,7 +889,8 @@ impl DesktopApp {
                                 let id = lib_id.as_deref().unwrap_or("");
                                 let format_hint = self.library_cover_format_hint(id);
                                 if let Ok(Some(dest)) =
-                                    self.cover_store.register_cover(id, &path, &format_hint, true)
+                                    self.cover_store
+                                        .register_cover(id, &path, &format_hint, true)
                                 {
                                     if let Some(lib) = self
                                         .library_manager
@@ -980,18 +965,12 @@ impl DesktopApp {
         if let Some(device) = host.default_output_device() {
             if let Ok(config) = device.default_output_config() {
                 ui.label(
-                    egui::RichText::new(format!(
-                        "Saída: {}",
-                        device.name().unwrap_or_default()
-                    ))
-                    .color(theme.text_secondary),
+                    egui::RichText::new(format!("Saída: {}", device.name().unwrap_or_default()))
+                        .color(theme.text_secondary),
                 );
                 ui.label(
-                    egui::RichText::new(format!(
-                        "Taxa: {} Hz",
-                        config.sample_rate().0
-                    ))
-                    .color(theme.text_secondary),
+                    egui::RichText::new(format!("Taxa: {} Hz", config.sample_rate().0))
+                        .color(theme.text_secondary),
                 );
             }
         }
@@ -1011,14 +990,16 @@ impl DesktopApp {
 
         if self.available_midi_ports.is_empty() {
             ui.label(
-                egui::RichText::new("Nenhuma porta MIDI disponível")
-                    .color(theme.text_secondary),
+                egui::RichText::new("Nenhuma porta MIDI disponível").color(theme.text_secondary),
             );
         } else {
             for port in &self.available_midi_ports {
                 let is_selected = self.selected_midi_port.as_deref() == Some(port);
                 let response = ui
-                    .selectable_label(is_selected, egui::RichText::new(port).color(theme.text_primary))
+                    .selectable_label(
+                        is_selected,
+                        egui::RichText::new(port).color(theme.text_primary),
+                    )
                     .on_hover_text(format!("Selecionar {}", port));
                 if response.clicked() {
                     self.selected_midi_port = Some(port.clone());
@@ -1027,12 +1008,10 @@ impl DesktopApp {
         }
 
         ui.add_space(12.0);
-        let can_connect = !self.available_midi_ports.is_empty()
-            && self.selected_midi_port.is_some();
-        let connect_btn = ui.add_enabled(
-            can_connect,
-            egui::Button::new("Conectar porta selecionada"),
-        );
+        let can_connect =
+            !self.available_midi_ports.is_empty() && self.selected_midi_port.is_some();
+        let connect_btn =
+            ui.add_enabled(can_connect, egui::Button::new("Conectar porta selecionada"));
         if connect_btn.clicked() {
             if let Some(port_name) = &self.selected_midi_port {
                 if let Some(idx) = self
@@ -1087,16 +1066,10 @@ impl DesktopApp {
                     );
                     self.format_textures.insert(label.to_string(), texture);
                 } else {
-                    eprintln!(
-                        "Falha ao decodificar imagem do card de formato: {:?}",
-                        path
-                    );
+                    eprintln!("Falha ao decodificar imagem do card de formato: {:?}", path);
                 }
             } else {
-                eprintln!(
-                    "Falha ao abrir imagem do card de formato: {:?}",
-                    path
-                );
+                eprintln!("Falha ao abrir imagem do card de formato: {:?}", path);
             }
         }
 
@@ -1133,20 +1106,26 @@ impl DesktopApp {
 
             let filters: Vec<(&str, &str)> = vec![
                 ("Todos", "Mostra bibliotecas de todos os formatos"),
-                ("WAV / AIFF / FLAC / OPUS", "Bibliotecas de samples em áudio"),
+                (
+                    "WAV / AIFF / FLAC / OPUS",
+                    "Bibliotecas de samples em áudio",
+                ),
                 ("SFZ", "Ecossistema SFZ gratuito e aberto"),
-                ("Kontakt (NKI/NKM/NCW/NICNT)", "Instruments Kontakt Native Instruments"),
+                (
+                    "Kontakt (NKI/NKM/NCW/NICNT)",
+                    "Instruments Kontakt Native Instruments",
+                ),
                 ("EastWest (EWI)", "Bibliotecas EastWest Hollywood"),
-                ("Decent Sampler (DSPRESET/DSLIBRARY)", "Bibliotecas Decent Sampler"),
+                (
+                    "Decent Sampler (DSPRESET/DSLIBRARY)",
+                    "Bibliotecas Decent Sampler",
+                ),
             ];
 
             for (label, desc) in &filters {
                 let label_str = (*label).to_string();
                 let desc_str = (*desc).to_string();
-                let is_active = *self
-                    .filter_states
-                    .entry(label_str.clone())
-                    .or_insert(false);
+                let is_active = *self.filter_states.entry(label_str.clone()).or_insert(false);
 
                 let texture = self.format_textures.get(*label);
 
@@ -1162,11 +1141,7 @@ impl DesktopApp {
                         theme.bg_panel
                     })
                     .stroke(egui::Stroke::new(
-                        if is_active {
-                            2.0_f32
-                        } else {
-                            1.0_f32
-                        },
+                        if is_active { 2.0_f32 } else { 1.0_f32 },
                         if is_active {
                             theme.accent
                         } else {
@@ -1182,10 +1157,7 @@ impl DesktopApp {
                         ui.horizontal(|ui| {
                             // Imagem à esquerda
                             if let Some(tex) = texture {
-                                ui.add(
-                                    egui::Image::new(tex)
-                                        .max_size(egui::Vec2::splat(img_size)),
-                                );
+                                ui.add(egui::Image::new(tex).max_size(egui::Vec2::splat(img_size)));
                             } else {
                                 // Placeholder se imagem não carregou
                                 egui::Frame::none()
@@ -1229,9 +1201,7 @@ impl DesktopApp {
                                     // Indicador de seleção
                                     if is_active {
                                         ui.label(
-                                            egui::RichText::new("●")
-                                                .color(theme.accent)
-                                                .size(14.0),
+                                            egui::RichText::new("●").color(theme.accent).size(14.0),
                                         );
                                     }
                                     ui.add_space(4.0);
@@ -1251,12 +1221,11 @@ impl DesktopApp {
                     for (k, v) in self.filter_states.iter_mut() {
                         *v = k == &label_str;
                     }
-                    self.search_filter.filter_format =
-                        if label_str == "Todos" {
-                            String::new()
-                        } else {
-                            label_str.clone()
-                        };
+                    self.search_filter.filter_format = if label_str == "Todos" {
+                        String::new()
+                    } else {
+                        label_str.clone()
+                    };
                 }
                 if response.hovered() {
                     ui.ctx().set_cursor_icon(egui::CursorIcon::PointingHand);
@@ -1305,8 +1274,7 @@ impl DesktopApp {
                 ui.colored_label(self.theme.success, "● Carregado");
             } else {
                 ui.label(
-                    egui::RichText::new("Nenhum instrumento")
-                        .color(self.theme.text_secondary),
+                    egui::RichText::new("Nenhum instrumento").color(self.theme.text_secondary),
                 );
             }
 
@@ -1335,7 +1303,9 @@ impl DesktopApp {
                 .instruments
                 .iter()
                 .filter(|inst| {
-                    let Some(fmt) = selected_format else { return true };
+                    let Some(fmt) = selected_format else {
+                        return true;
+                    };
                     inst.format == fmt || inst.format.contains(fmt)
                 })
                 .cloned()
@@ -1576,11 +1546,24 @@ impl DesktopApp {
             .filter(|i| {
                 matches!(
                     i.format.as_str(),
-                    "WAV" | "AIFF" | "AIF" | "FLAC" | "SFZ" | "DSPRESET" |
-                    "NKI" | "NKM" | "NKC" | "NKX" | "NCW" | "NICNT" |
-                    "EWI" | "OPUS"
+                    "WAV"
+                        | "AIFF"
+                        | "AIF"
+                        | "FLAC"
+                        | "SFZ"
+                        | "DSPRESET"
+                        | "NKI"
+                        | "NKM"
+                        | "NKC"
+                        | "NKX"
+                        | "NCW"
+                        | "NICNT"
+                        | "EWI"
+                        | "OPUS"
                 ) && {
-                    let Some(fmt) = selected_format else { return true };
+                    let Some(fmt) = selected_format else {
+                        return true;
+                    };
                     i.format == fmt || i.format.contains(fmt)
                 }
             })
@@ -1634,7 +1617,10 @@ impl DesktopApp {
                             ui.vertical_centered(|ui| {
                                 let center_size = 72.0;
                                 let cover_rect = egui::Rect::from_center_size(
-                                    egui::pos2(ui.cursor().min.x + center_size / 2.0, ui.cursor().min.y + center_size / 2.0),
+                                    egui::pos2(
+                                        ui.cursor().min.x + center_size / 2.0,
+                                        ui.cursor().min.y + center_size / 2.0,
+                                    ),
                                     egui::Vec2::splat(center_size),
                                 );
                                 ui.painter().rect_filled(cover_rect, 8.0, theme.bg_surface);
@@ -1678,11 +1664,8 @@ impl DesktopApp {
                         });
 
                     let card_rect = ui.available_rect_before_wrap();
-                    let response = ui.interact(
-                        card_rect,
-                        ui.id().with("inst_card"),
-                        egui::Sense::click(),
-                    );
+                    let response =
+                        ui.interact(card_rect, ui.id().with("inst_card"), egui::Sense::click());
                     if response.clicked() {
                         self.selected_instrument_id = Some(id.clone());
                         self.load_instrument_by_id(id);
@@ -1763,7 +1746,11 @@ impl DesktopApp {
                     let filters: Vec<(&str, &str, &str)> = vec![
                         ("Kontakt", "NKI / NKM / NKX / NKC / NICNT", "kontakt.png"),
                         ("SFZ", "Ecossistema SFZ gratuito e aberto", "sfz.png"),
-                        ("Decent Sampler", "DSPRESET / DSLIBRARY", "decent-sampler.png"),
+                        (
+                            "Decent Sampler",
+                            "DSPRESET / DSLIBRARY",
+                            "decent-sampler.png",
+                        ),
                         ("EastWest", "EWI / OPUS", "eastwest.png"),
                         ("Áudio", "WAV / AIFF / FLAC / OPUS", "audio-formats.png"),
                     ];
@@ -1927,7 +1914,10 @@ impl DesktopApp {
             .iter()
             .filter(|lib| {
                 if !self.search_filter.query.is_empty()
-                    && !lib.name.to_lowercase().contains(&self.search_filter.query.to_lowercase())
+                    && !lib
+                        .name
+                        .to_lowercase()
+                        .contains(&self.search_filter.query.to_lowercase())
                 {
                     return false;
                 }
@@ -1954,11 +1944,9 @@ impl DesktopApp {
                     .instrument_ids
                     .iter()
                     .filter(|inst_id| {
-                        self.library_manager
-                            .collection
-                            .instruments
-                            .iter()
-                            .any(|i| i.id == **inst_id && Self::format_matches(&i.format, format_label))
+                        self.library_manager.collection.instruments.iter().any(|i| {
+                            i.id == **inst_id && Self::format_matches(&i.format, format_label)
+                        })
                     })
                     .count();
                 let formats: Vec<String> = lib
@@ -2043,35 +2031,31 @@ impl DesktopApp {
                                 ui.horizontal(|ui| {
                                     // Capa da biblioteca
                                     let center_size = 64.0;
-                                    let cover_rect =
-                                        egui::Rect::from_center_size(
-                                            egui::pos2(
-                                                ui.cursor().min.x + center_size / 2.0,
-                                                ui.cursor().min.y + center_size / 2.0,
-                                            ),
-                                            egui::Vec2::splat(center_size),
-                                        );
-                                    ui.painter()
-                                        .rect_filled(cover_rect, 8.0, theme.bg_surface);
+                                    let cover_rect = egui::Rect::from_center_size(
+                                        egui::pos2(
+                                            ui.cursor().min.x + center_size / 2.0,
+                                            ui.cursor().min.y + center_size / 2.0,
+                                        ),
+                                        egui::Vec2::splat(center_size),
+                                    );
+                                    ui.painter().rect_filled(cover_rect, 8.0, theme.bg_surface);
                                     ui.painter().rect_stroke(
                                         cover_rect,
                                         8.0,
                                         egui::Stroke::new(1.0, theme.border),
                                     );
 
-                                    let effective_cover: Option<PathBuf> = cover_path
-                                        .as_ref()
-                                        .and_then(|p| {
-                                            if p.exists() {
-                                                Some(p.clone())
-                                            } else {
-                                                None
-                                            }
-                                        })
-                                        .or_else(|| {
-                                            self.cover_store
-                                                .stored_cover_path(lib_id)
-                                        });
+                                    let effective_cover: Option<PathBuf> =
+                                        cover_path
+                                            .as_ref()
+                                            .and_then(|p| {
+                                                if p.exists() {
+                                                    Some(p.clone())
+                                                } else {
+                                                    None
+                                                }
+                                            })
+                                            .or_else(|| self.cover_store.stored_cover_path(lib_id));
 
                                     if let Some(path) = effective_cover {
                                         if let Some(tex) =
@@ -2257,12 +2241,10 @@ impl DesktopApp {
                         let card_width = ui.available_width().clamp(240.0, 400.0);
                         let card_height = 80.0;
 
-                        let selected_inst_id =
-                            self.biblioteca_view.selected_instrument_id.clone();
+                        let selected_inst_id = self.biblioteca_view.selected_instrument_id.clone();
 
                         for inst in &lib_instruments {
-                            let is_selected =
-                                selected_inst_id.as_deref() == Some(inst.id.as_str());
+                            let is_selected = selected_inst_id.as_deref() == Some(inst.id.as_str());
 
                             let frame_response = egui::Frame::none()
                                 .fill(if is_selected {
@@ -2282,28 +2264,19 @@ impl DesktopApp {
                                 .inner_margin(egui::Margin::same(10.0))
                                 .show(ui, |ui| {
                                     ui.set_min_size(egui::Vec2::new(card_width, card_height));
-                                    ui.set_max_size(egui::Vec2::new(
-                                        card_width,
-                                        card_height,
-                                    ));
+                                    ui.set_max_size(egui::Vec2::new(card_width, card_height));
 
                                     ui.horizontal(|ui| {
                                         // Ícone de formato
                                         let center_size = 48.0;
-                                        let cover_rect =
-                                            egui::Rect::from_center_size(
-                                                egui::pos2(
-                                                    ui.cursor().min.x
-                                                        + center_size
-                                                        / 2.0,
-                                                    ui.cursor().min.y
-                                                        + center_size
-                                                        / 2.0,
-                                                ),
-                                                egui::Vec2::splat(center_size),
-                                            );
-                                        ui.painter()
-                                            .rect_filled(cover_rect, 6.0, theme.bg_surface);
+                                        let cover_rect = egui::Rect::from_center_size(
+                                            egui::pos2(
+                                                ui.cursor().min.x + center_size / 2.0,
+                                                ui.cursor().min.y + center_size / 2.0,
+                                            ),
+                                            egui::Vec2::splat(center_size),
+                                        );
+                                        ui.painter().rect_filled(cover_rect, 6.0, theme.bg_surface);
                                         ui.painter().rect_stroke(
                                             cover_rect,
                                             6.0,
@@ -2311,8 +2284,7 @@ impl DesktopApp {
                                         );
                                         let icon = match inst.format.as_str() {
                                             "SFZ" => "SFZ",
-                                            "NKI" | "NKM" | "NKC" | "NKX" | "NCW"
-                                            | "NICNT" => "K",
+                                            "NKI" | "NKM" | "NKC" | "NKX" | "NCW" | "NICNT" => "K",
                                             "EWI" | "OPUS" => "EW",
                                             "DSPRESET" | "DSLIBRARY" => "DS",
                                             _ => "S",
@@ -2346,9 +2318,7 @@ impl DesktopApp {
                                         });
 
                                         ui.with_layout(
-                                            egui::Layout::right_to_left(
-                                                egui::Align::Center,
-                                            ),
+                                            egui::Layout::right_to_left(egui::Align::Center),
                                             |ui| {
                                                 if is_selected {
                                                     ui.label(
@@ -2369,8 +2339,7 @@ impl DesktopApp {
                                 egui::Sense::click(),
                             );
                             if response.clicked() {
-                                self.biblioteca_view
-                                    .selected_instrument_id = Some(inst.id.clone());
+                                self.biblioteca_view.selected_instrument_id = Some(inst.id.clone());
                                 self.selected_instrument_id = Some(inst.id.clone());
                                 self.load_instrument_by_id(&inst.id);
                             }
@@ -2389,10 +2358,7 @@ impl DesktopApp {
     fn format_matches(inst_format: &str, provider_label: &str) -> bool {
         match provider_label {
             "Kontakt" => {
-                matches!(
-                    inst_format,
-                    "NKI" | "NKM" | "NKX" | "NKC" | "NICNT"
-                )
+                matches!(inst_format, "NKI" | "NKM" | "NKX" | "NKC" | "NICNT")
             }
             "SFZ" => inst_format == "SFZ",
             "Decent Sampler" => {
@@ -2400,10 +2366,7 @@ impl DesktopApp {
             }
             "EastWest" => matches!(inst_format, "EWI" | "OPUS"),
             "Áudio" => {
-                matches!(
-                    inst_format,
-                    "WAV" | "AIFF" | "AIF" | "FLAC" | "OPUS"
-                )
+                matches!(inst_format, "WAV" | "AIFF" | "AIF" | "FLAC" | "OPUS")
             }
             _ => false,
         }
@@ -2455,7 +2418,12 @@ impl eframe::App for DesktopApp {
                             .and_then(|n| n.to_str())
                             .unwrap_or("Biblioteca")
                             .to_string();
-                        let lib_id = format!("lib_{}", crate::ui::services::library_manager::hash_str(&dir.to_string_lossy().to_string()));
+                        let lib_id = format!(
+                            "lib_{}",
+                            crate::ui::services::library_manager::hash_str(
+                                &dir.to_string_lossy().to_string()
+                            )
+                        );
                         self.cover_store
                             .register_cover(&lib_id, cover_path, &format_hint, false)
                             .ok()
@@ -2466,9 +2434,11 @@ impl eframe::App for DesktopApp {
 
                     let effective_cover = managed_cover.as_ref().or(cover.as_ref());
 
-                    let added = self
-                        .library_manager
-                        .register_library(&dir, effective_cover.cloned(), instrument_paths);
+                    let added = self.library_manager.register_library(
+                        &dir,
+                        effective_cover.cloned(),
+                        instrument_paths,
+                    );
                     if added > 0 {
                         let _ = self.save_library_state();
                         let _ = self.cover_store.save();
@@ -2602,8 +2572,8 @@ impl eframe::App for DesktopApp {
         // Detect hover / click via input (no borrow conflict)
         let pointer_pos = ctx.input(|i| i.pointer.hover_pos());
         let is_hovered = pointer_pos.map_or(false, |p| gear_rect.contains(p));
-        let is_clicked = ctx.input(|i| i.pointer.button_clicked(egui::PointerButton::Primary))
-            && is_hovered;
+        let is_clicked =
+            ctx.input(|i| i.pointer.button_clicked(egui::PointerButton::Primary)) && is_hovered;
 
         if is_hovered {
             ctx.set_cursor_icon(egui::CursorIcon::PointingHand);
@@ -2662,5 +2632,3 @@ impl eframe::App for DesktopApp {
         ctx.request_repaint_after(std::time::Duration::from_millis(30));
     }
 }
-
-

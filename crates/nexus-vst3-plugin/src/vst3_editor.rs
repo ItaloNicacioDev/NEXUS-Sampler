@@ -318,7 +318,10 @@ unsafe extern "C" fn editor_onPlatformMessage(
         let mut webview2 = WebView2HostState::new();
         match webview2.init(param) {
             Ok(()) => {
-                info!("WebView2 inicializado no editor VST3 com HWND pai {:?}", param);
+                info!(
+                    "WebView2 inicializado no editor VST3 com HWND pai {:?}",
+                    param
+                );
                 // Redimensiona para o tamanho atual do editor, se conhecido.
                 let _ = webview2.resize(editor.width as u32, editor.height as u32);
                 editor.webview2 = Some(webview2);

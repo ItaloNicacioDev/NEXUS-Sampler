@@ -22,9 +22,8 @@
 #![warn(missing_docs)]
 
 use nexus_core::{
-    ArticulationDefinition, ArticulationType, CoreError, CoreResult,
-    CcMapping, InstrumentDefinition, KeyswitchDefinition, PlaybackParameters,
-    ZoneDefinition,
+    ArticulationDefinition, ArticulationType, CcMapping, CoreError, CoreResult,
+    InstrumentDefinition, KeyswitchDefinition, PlaybackParameters, ZoneDefinition,
 };
 use serde::{Deserialize, Serialize};
 use std::collections::HashMap;

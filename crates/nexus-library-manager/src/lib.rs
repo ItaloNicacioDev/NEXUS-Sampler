@@ -167,7 +167,10 @@ impl LibraryManager {
         for dir in &self.library_dirs {
             Self::collect_supported_files(dir, &mut paths);
         }
-        Ok(paths.iter().map(|p| p.to_string_lossy().to_string()).collect())
+        Ok(paths
+            .iter()
+            .map(|p| p.to_string_lossy().to_string())
+            .collect())
     }
 
     /// Search instruments by name.
@@ -202,14 +205,14 @@ mod tests {
 
     #[test]
     fn library_manager_creates() {
-        let lm = LibraryManager::new().unwrap();
+        let lm = LibraryManager::new();
         assert_eq!(lm.collection.libraries.len(), 0);
         assert_eq!(lm.collection.instruments.len(), 0);
     }
 
     #[test]
     fn library_manager_add_and_remove_folder() {
-        let mut lm = LibraryManager::new().unwrap();
+        let mut lm = LibraryManager::new();
         lm.add_library_folder("/tmp/test_lib").unwrap();
         assert_eq!(lm.library_dirs.len(), 1);
         lm.remove_library_folder("/tmp/test_lib").unwrap();

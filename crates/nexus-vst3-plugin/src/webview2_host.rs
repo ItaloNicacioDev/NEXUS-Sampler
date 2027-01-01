@@ -34,10 +34,7 @@ impl WebView2HostState {
     /// Inicializa o WebView2 associado a um HWND parent (fornecido pelo host DAW).
     /// `parent` é o ponteiro opaco do HWND (tipo `*mut c_void` da API WebView2).
     /// Chamado quando `onPlatformMessage` entrega o HWND da janela do editor.
-    pub fn init(
-        &self,
-        parent: *mut std::ffi::c_void,
-    ) -> Result<(), Box<dyn std::error::Error>> {
+    pub fn init(&self, parent: *mut std::ffi::c_void) -> Result<(), Box<dyn std::error::Error>> {
         let host_cell = Arc::new(Mutex::new(None::<WebViewHost>));
         let host_cell_clone = host_cell.clone();
 
@@ -75,7 +72,9 @@ impl WebView2HostState {
             }
         }).map_err(|e| format!("Falha ao iniciar create_for_hwnd: {e}"))?;
 
-        self.host.set(host_cell).map_err(|_| "WebView2HostState já inicializado")?;
+        self.host
+            .set(host_cell)
+            .map_err(|_| "WebView2HostState já inicializado")?;
         Ok(())
     }
 
@@ -85,7 +84,8 @@ impl WebView2HostState {
         let host = self.host.get().ok_or("WebView2 não inicializado")?;
         let host_guard = host.lock().unwrap();
         if let Some(host) = host_guard.as_ref() {
-            host.controller().set_bounds(0, 0, width as i32, height as i32)
+            host.controller()
+                .set_bounds(0, 0, width as i32, height as i32)
                 .map_err(|e| format!("Falha ao redimensionar WebView2: {e}"))?;
         }
         Ok(())
@@ -96,7 +96,8 @@ impl WebView2HostState {
         let host = self.host.get().ok_or("WebView2 não inicializado")?;
         let host_guard = host.lock().unwrap();
         if let Some(host) = host_guard.as_ref() {
-            host.webview().post_web_message_as_json(json)
+            host.webview()
+                .post_web_message_as_json(json)
                 .map_err(|e| format!("Falha ao postar mensagem para JS: {e}"))?;
         }
         Ok(())
