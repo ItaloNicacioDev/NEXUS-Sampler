@@ -4,9 +4,11 @@
 //! a thread de áudio.
 
 use crate::app_state::AppState;
-use nexus_core::CoreResult;
+use nexus_core::{CcMapping, CoreResult, InstrumentDefinition, InstrumentReader, PlaybackParameters, SampleReader, ZoneDefinition};
+use nexus_instrument_engine::FormatType;
+use nexus_format_readers::{DecentSamplerReader, SfzReader, UniversalReader};
 use serde::{Deserialize, Serialize};
-use std::sync::MutexGuard;
+use std::path::PathBuf;
 use tauri::State;
 
 /// Tipo de resultado genérico para comandos Tauri.
@@ -48,10 +50,10 @@ pub struct InstrumentDefinitionDto {
     pub vendor: Option<String>,
     pub category: Option<String>,
     pub product_id: Option<String>,
-    pub zones: Vec<nexus_core::ZoneDefinition>,
+    pub zones: Vec<ZoneDefinition>,
     pub articulations: Vec<nexus_core::ArticulationDefinition>,
-    pub cc_mappings: Vec<nexus_core::CcMapping>,
-    pub playback_params: nexus_core::PlaybackParameters,
+    pub cc_mappings: Vec<CcMapping>,
+    pub playback_params: PlaybackParameters,
 }
 
 /// Lista todas as bibliotecas indexadas.
@@ -68,8 +70,8 @@ pub fn list_libraries(state: State<'_, crate::app_state::AppState>) -> CommandRe
             creator: "Unknown".to_string(),
             format: "Mixed".to_string(),
             instrument_count: lib.instrument_ids.len(),
-            cover_path,
-            cover_url: cover_path.clone().map(|p| format!("file://{}", p)),
+            cover_path: cover_path.clone(),
+            cover_url: cover_path.map(|p| format!("file://{}", p)),
             indexed: true,
             status: "installed".to_string(),
         });
@@ -90,8 +92,8 @@ pub fn get_library(state: State<'_, crate::app_state::AppState>, id: String) -> 
             creator: "Unknown".to_string(),
             format: "Mixed".to_string(),
             instrument_count: lib.instrument_ids.len(),
-            cover_path,
-            cover_url: cover_path.clone().map(|p| format!("file://{}", p)),
+            cover_path: cover_path.clone(),
+            cover_url: cover_path.map(|p| format!("file://{}", p)),
             indexed: true,
             status: "installed".to_string(),
         })
@@ -145,8 +147,6 @@ pub fn get_instrument(state: State<'_, crate::app_state::AppState>, id: String) 
 /// Carrega um instrumento pelo caminho do arquivo.
 #[tauri::command]
 pub fn load_instrument(state: State<'_, crate::app_state::AppState>, request: LoadInstrumentRequest) -> CommandResult<InstrumentDefinitionDto> {
-    use nexus_instrument_engine::FormatDetector;
-
     let path = std::path::Path::new(&request.path);
 
     if !path.exists() {
@@ -159,33 +159,30 @@ pub fn load_instrument(state: State<'_, crate::app_state::AppState>, request: Lo
     let format = state.library_manager.lock().map_err(|e| e.to_string())?.detector.detect_from_extension(&request.path);
 
     let def_result = match format {
-        Some(nexus_instrument_engine::FormatType::Sfz) => {
-            use nexus_format_readers::SfzReader;
+        Some(FormatType::Sfz) => {
             match SfzReader::new(&request.path).read_instrument() {
                 Ok(def) => def,
                 Err(e) => return Err(format!("Falha ao ler SFZ: {}", e)),
             }
         }
-        Some(nexus_instrument_engine::FormatType::DecentSampler) => {
-            use nexus_format_readers::DecentSamplerReader;
+        Some(FormatType::DecentSampler) => {
             match DecentSamplerReader::new(&request.path).read_instrument() {
                 Ok(def) => def,
                 Err(e) => return Err(format!("Falha ao ler Decent Sampler: {}", e)),
             }
         }
-        Some(nexus_instrument_engine::FormatType::Wav | nexus_instrument_engine::FormatType::Aiff | nexus_instrument_engine::FormatType::Flac) => {
-            use nexus_format_readers::UniversalReader;
+        Some(FormatType::Wav | FormatType::Aiff | FormatType::Flac) => {
             match UniversalReader::open(&request.path) {
                 Ok(mut reader) => match reader.read_metadata() {
                     Ok(_metadata) => {
                         let name = path.file_name().and_then(|n| n.to_str()).unwrap_or("Unknown").to_string();
                         let category = match format {
-                            Some(nexus_instrument_engine::FormatType::Wav) => Some("WAV".to_string()),
-                            Some(nexus_instrument_engine::FormatType::Aiff) => Some("AIFF".to_string()),
-                            Some(nexus_instrument_engine::FormatType::Flac) => Some("FLAC".to_string()),
+                            Some(FormatType::Wav) => Some("WAV".to_string()),
+                            Some(FormatType::Aiff) => Some("AIFF".to_string()),
+                            Some(FormatType::Flac) => Some("FLAC".to_string()),
                             _ => None,
                         };
-                        let zones = vec![nexus_core::ZoneDefinition {
+                        let zones = vec![ZoneDefinition {
                             name: Some(format!("{} (zona)", name)),
                             lokey: 0,
                             hikey: 127,
@@ -201,7 +198,7 @@ pub fn load_instrument(state: State<'_, crate::app_state::AppState>, request: Lo
                             round_robin_group: None,
                             keyswitch_note: None,
                         }];
-                        nexus_core::InstrumentDefinition {
+                        InstrumentDefinition {
                             name,
                             author: None,
                             vendor: None,
@@ -215,7 +212,7 @@ pub fn load_instrument(state: State<'_, crate::app_state::AppState>, request: Lo
                             envelopes: vec![],
                             filters: vec![],
                             cc_mappings: vec![],
-                            playback_params: nexus_core::PlaybackParameters::default(),
+                            playback_params: PlaybackParameters::default(),
                         }
                     }
                     Err(e) => return Err(format!("Falha ao ler metadados: {}", e)),
@@ -226,7 +223,7 @@ pub fn load_instrument(state: State<'_, crate::app_state::AppState>, request: Lo
         other => {
             let name = path.file_name().and_then(|n| n.to_str()).unwrap_or("Unknown").to_string();
             let category = other.map(|f| format!("{:?}", f));
-            nexus_core::InstrumentDefinition {
+            InstrumentDefinition {
                 name,
                 author: None,
                 vendor: None,
@@ -240,7 +237,7 @@ pub fn load_instrument(state: State<'_, crate::app_state::AppState>, request: Lo
                 envelopes: vec![],
                 filters: vec![],
                 cc_mappings: vec![],
-                playback_params: nexus_core::PlaybackParameters::default(),
+                playback_params: PlaybackParameters::default(),
             }
         }
     };
@@ -268,13 +265,13 @@ pub fn load_instrument(state: State<'_, crate::app_state::AppState>, request: Lo
 /// Adiciona um diretório de biblioteca.
 #[tauri::command]
 pub fn add_library_directory(state: State<'_, crate::app_state::AppState>, path: String) -> CommandResult<()> {
-    let path_buf = std::path::PathBuf::from(&path);
-    if !path_buf.exists() || !path_buf.is_dir() {
+    let path_str = path.clone();
+    if !std::path::Path::new(&path).exists() || !std::path::Path::new(&path).is_dir() {
         return Err(format!("Diretório inválido: {}", path));
     }
 
     let mut lm = state.library_manager.lock().map_err(|e| e.to_string())?;
-    lm.add_library_folder(path_buf.clone());
+    lm.add_library_folder(&path_str).map_err(|e| e.to_string())?;
 
     Ok(())
 }
@@ -282,28 +279,37 @@ pub fn add_library_directory(state: State<'_, crate::app_state::AppState>, path:
 /// Remove uma biblioteca.
 #[tauri::command]
 pub fn remove_library(state: State<'_, crate::app_state::AppState>, id: String) -> CommandResult<()> {
-    let lm = state.library_manager.lock().map_err(|e| e.to_string())?;
-    if let Some(lib) = lm.collection.libraries.iter().find(|l| l.id == id) {
-        drop(lm);
+    let lib_name = {
+        let lm = state.library_manager.lock().map_err(|e| e.to_string())?;
+        lm.collection.libraries.iter().find(|l| l.id == id).map(|l| l.name.clone())
+    };
+
+    if let Some(lib_name) = lib_name {
         let mut lm = state.library_manager.lock().map_err(|e| e.to_string())?;
-        lm.remove_library_folder(&lib.name);
+        lm.remove_library_folder(&lib_name).map_err(|e| e.to_string())?;
     }
+
     Ok(())
 }
 
 /// Reescanear uma biblioteca.
 #[tauri::command]
 pub fn rescan_library(state: State<'_, crate::app_state::AppState>, id: String) -> CommandResult<()> {
-    let lm = state.library_manager.lock().map_err(|e| e.to_string())?;
-    if let Some(lib) = lm.collection.libraries.iter().find(|l| l.id == id) {
-        let dir = std::path::PathBuf::from(&lib.name);
-        drop(lm);
-        let mut lm = state.library_manager.lock().map_err(|e| e.to_string())?;
-        lm.remove_library_folder(&dir);
-        if dir.exists() {
-            lm.add_library_folder(dir);
+    let dir = {
+        let lm = state.library_manager.lock().map_err(|e| e.to_string())?;
+        if let Some(lib) = lm.collection.libraries.iter().find(|l| l.id == id) {
+            std::path::PathBuf::from(&lib.name)
+        } else {
+            return Ok(());
         }
+    };
+
+    let mut lm = state.library_manager.lock().map_err(|e| e.to_string())?;
+    lm.remove_library_folder(dir.to_str().unwrap_or("")).map_err(|e| e.to_string())?;
+    if dir.exists() {
+        lm.add_library_folder(dir.to_str().unwrap_or("")).map_err(|e| e.to_string())?;
     }
+
     Ok(())
 }
 

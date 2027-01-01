@@ -103,8 +103,8 @@ windows-core = "0.101"
 windows-webview = "0.101"
 
 # Tauri (frontend Svelte host for Standalone)
-tauri = { version = "1.6", features = ["api-all", "dialog", "fs-read", "fs-write", "fs-copy", "fs-create-dir", "path-all"] }
-tauri-build = { version = "1.6", features = ["api-all"] }
+tauri = { version = "1", features = ["api-all", "dialog", "fs-read-file", "fs-write-file", "fs-copy-file", "fs-create-dir", "path-all"] }
+tauri-build = { version = "1" }
 
 # Testing
 # Will be added per crate as needed

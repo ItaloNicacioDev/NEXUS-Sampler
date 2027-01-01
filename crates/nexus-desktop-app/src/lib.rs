@@ -23,6 +23,7 @@ use rfd::FileDialog;
 use std::path::PathBuf;
 
 pub mod app_state;
+pub mod tauri_app;
 pub mod tauri_commands;
 pub mod ui;
 

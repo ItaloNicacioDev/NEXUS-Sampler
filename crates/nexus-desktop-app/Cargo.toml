@@ -35,3 +35,6 @@ serde = { workspace = true, features = ["derive"] }
 serde_json = { workspace = true }
 tauri = { workspace = true }
 tauri-build = { workspace = true }
+
+[build-dependencies]
+tauri-build = { workspace = true }
