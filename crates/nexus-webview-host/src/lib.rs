@@ -6,7 +6,7 @@
 use log::{error, info};
 use std::path::PathBuf;
 use std::sync::{Arc, Mutex};
-use windows::Win32::Foundation::{HWND, LPARAM, LRESULT, WPARAM};
+use windows::Win32::Foundation::{HINSTANCE, HWND, LPARAM, LRESULT, WPARAM};
 use windows::Win32::System::LibraryLoader::GetModuleHandleW;
 use windows::Win32::UI::WindowsAndMessaging::{
     CreateWindowExW, DefWindowProcW, DispatchMessageW, GetMessageW, PostQuitMessage,
@@ -167,8 +167,9 @@ pub fn run() {
                                 }
 
                                 let webview = webview_host.webview().clone();
+                                let webview_for_handler = webview.clone();
                                 let app_state_clone = app_state.clone();
-                                let registration = webview.on_web_message_received(
+                                let registration = webview_for_handler.on_web_message_received(
                                     move |args| {
                                         let data = args.web_message_as_json();
                                         info!("WS mensagem recebida: {}", data);
