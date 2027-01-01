@@ -77,10 +77,10 @@
     {#if active === 'library'}
       {#if libraryState.selectedLibrary}
         <LibraryDetail
-          library={libraryState.activeInstrument as any}
+          library={libraryState.selectedLibrary}
           instruments={[]}
           onInstrumentLoad={handleInstrumentLoad}
-          onBack={() => {}}
+          onBack={() => { libraryState.selectedLibrary = null; }}
           loading={libraryState.loadState.status === 'loading'}
           error={libraryState.loadState.error}
         />
