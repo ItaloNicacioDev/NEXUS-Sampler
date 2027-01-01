@@ -375,8 +375,8 @@ pub fn run() {
     unsafe {
         match GetModuleHandleW(None) {
             Ok(hinstance) => {
-                let class_name =
-                    PCWSTR::from_raw("NEXUSSamplerStandaloneClass".as_ptr() as *const u16);
+                let class_name: Vec<u16> = "NEXUSSamplerStandaloneClass\0".encode_utf16().collect();
+                let class_name = PCWSTR::from_raw(class_name.as_ptr());
 
                 let wc = WNDCLASSW {
                     lpfnWndProc: Some(wndproc),
@@ -386,15 +386,14 @@ pub fn run() {
                 };
                 let atom = RegisterClassW(&wc);
                 if atom == 0 {
-                    panic!(
-                        "Falha ao registrar classe de janela: código de erro do Windows"
-                    );
+                    panic!("Falha ao registrar classe de janela: código de erro do Windows");
                 }
 
+                let window_title: Vec<u16> = "NEXUS Sampler Standalone\0".encode_utf16().collect();
                 let hwnd = CreateWindowExW(
                     Default::default(),
                     class_name,
-                    PCWSTR::from_raw("NEXUS Sampler Standalone".as_ptr() as *const u16),
+                    PCWSTR::from_raw(window_title.as_ptr()),
                     WS_OVERLAPPEDWINDOW,
                     CW_USEDEFAULT,
                     CW_USEDEFAULT,
