@@ -2,9 +2,16 @@
 //!
 //! Fornece a função `run()` que inicia o aplicativo Standalone com
 //! WebView2 hospedando o frontend Svelte.
+//!
+//! O dispatcher de comandos WebView2 roteia mensagens do frontend
+//! para as funções em `commands.rs` e devolve respostas compatíveis
+//! com o protocolo de comunicação do frontend.
+
+mod state;
+mod commands;
 
 use log::{error, info};
-use std::path::PathBuf;
+use serde_json::{json, Value};
 use std::sync::{Arc, Mutex};
 use windows::Win32::Foundation::{HINSTANCE, HWND, LPARAM, LRESULT, WPARAM};
 use windows::Win32::System::LibraryLoader::GetModuleHandleW;
@@ -16,86 +23,155 @@ use windows::Win32::UI::WindowsAndMessaging::{
 use windows_core::PCWSTR;
 use windows_webview::WebViewHost;
 
-/// Estado compartilhado do aplicativo Standalone.
-pub struct AppState {
-    pub library_manager: Mutex<LibraryManager>,
-    pub instrument_loader: Mutex<InstrumentLoaderService>,
-    pub cover_store: Mutex<CoverStore>,
-    pub settings: Mutex<Settings>,
-    pub config_dir: PathBuf,
-}
+// Re-exporta o AppState real definido em state.rs
+pub use state::AppState;
 
-impl AppState {
-    pub fn new(config_dir: PathBuf) -> Self {
-        Self {
-            library_manager: Mutex::new(LibraryManager::new()),
-            instrument_loader: Mutex::new(InstrumentLoaderService::new()),
-            cover_store: Mutex::new(CoverStore::new(config_dir.clone())),
-            settings: Mutex::new(Settings::default()),
-            config_dir,
+// ============================================================================
+// Dispatcher de comandos WebView2
+// ============================================================================
+
+/// Constrói uma resposta WebView2 compatível com o protocolo do frontend.
+///
+/// O frontend (webView2Adapter.ts) envia:
+///   { "type": "<comando>", "requestId": "<id>", ...params }
+///
+/// E espera de volta:
+///   Sucesso:  { "requestId": "<id>", "<chave_dados>: <valor> }
+///   Erro:     { "requestId": "<id>", "error": "<msg>", "type": "<comando>_error" }
+///
+/// O frontend resolve a Promise com `rest` (tudo exceto `type` e `requestId`).
+fn build_webview_response(request_id: &str, command_type: &str, result: Value) -> Value {
+    let ok = result.get("ok").and_then(|v| v.as_bool()).unwrap_or(false);
+    let data = result.get("data").cloned();
+    let error = result
+        .get("error")
+        .and_then(|v| v.as_str())
+        .unwrap_or("Erro desconhecido")
+        .to_string();
+
+    if ok {
+        let mut response = serde_json::Map::new();
+        response.insert("requestId".to_string(), Value::String(request_id.to_string()));
+
+        match command_type {
+            "nexus_list_libraries" => {
+                if let Some(Value::Array(arr)) = data {
+                    response.insert("libraries".to_string(), Value::Array(arr));
+                }
+            }
+            "nexus_get_library" => {
+                if let Some(obj) = data {
+                    response.insert("library".to_string(), obj);
+                }
+            }
+            "nexus_list_instruments" => {
+                if let Some(Value::Array(arr)) = data {
+                    response.insert("instruments".to_string(), Value::Array(arr));
+                }
+            }
+            "nexus_get_instrument" => {
+                if let Some(obj) = data {
+                    response.insert("instrument".to_string(), obj);
+                }
+            }
+            "nexus_load_instrument_by_path" => {
+                if let Some(obj) = data {
+                    response.insert("definition".to_string(), obj);
+                }
+            }
+            "nexus_search_instruments" => {
+                if let Some(Value::Array(arr)) = data {
+                    response.insert("instruments".to_string(), Value::Array(arr));
+                }
+            }
+            "nexus_get_cover_url" => {
+                match &data {
+                    Some(Value::String(url)) => {
+                        response.insert("coverUrl".to_string(), Value::String(url.clone()));
+                    }
+                    _ => {
+                        response.insert("coverUrl".to_string(), Value::Null);
+                    }
+                }
+            }
+            // Comandos sem dados de retorno: apenas requestId
+            _ => {}
         }
+
+        Value::Object(response)
+    } else {
+        json!({
+            "requestId": request_id,
+            "error": error,
+            "type": format!("{}_error", command_type)
+        })
     }
 }
 
-#[derive(Debug, Clone, Default)]
-pub struct LibraryManager {
-    pub libraries: Vec<Library>,
-}
-
-#[derive(Debug, Clone)]
-pub struct Library {
-    pub id: String,
-    pub name: String,
-    pub cover_path: Option<std::path::PathBuf>,
-    pub instrument_ids: Vec<String>,
-}
-
-impl LibraryManager {
-    pub fn new() -> Self {
-        Self { libraries: Vec::new() }
-    }
-
-    pub fn add_library_folder(&mut self, path: &str) {
-        self.libraries.push(Library {
-            id: path.to_string(),
-            name: path.to_string(),
-            cover_path: None,
-            instrument_ids: Vec::new(),
-        });
-    }
-
-    pub fn remove_library_folder(&mut self, path: &str) {
-        self.libraries.retain(|l| l.id != path);
-    }
-}
-
-#[derive(Debug, Clone)]
-pub struct InstrumentLoaderService;
-
-impl InstrumentLoaderService {
-    pub fn new() -> Self {
-        Self
-    }
-}
-
-#[derive(Debug, Clone)]
-pub struct CoverStore {
-    pub config_dir: PathBuf,
-}
-
-impl CoverStore {
-    pub fn new(config_dir: PathBuf) -> Self {
-        Self { config_dir }
-    }
-}
-
-#[derive(Debug, Clone)]
-pub struct Settings;
-
-impl Default for Settings {
-    fn default() -> Self {
-        Self
-    }
+/// Executa um comando WebView2 contra o estado compartilhado e
+/// devolve o Value bruto (CommandResponse serializado) de commands.rs.
+///
+/// Todo o acesso a filesystem e à engine acontece fora da thread de áudio:
+/// este handler roda na thread de mensagens Win32/UI, nunca na thread
+/// de processamento DSP/MIDI.
+fn execute_command(
+    app_state: &Arc<Mutex<state::AppState>>,
+    command_type: &str,
+    params: Value,
+) -> Value {
+    let result = match command_type {
+        "nexus_list_libraries" => {
+            let state = app_state.lock().unwrap();
+            commands::nexus_list_libraries(&state)
+        }
+        "nexus_get_library" => {
+            let state = app_state.lock().unwrap();
+            commands::nexus_get_library(&state, params)
+        }
+        "nexus_list_instruments" => {
+            let state = app_state.lock().unwrap();
+            commands::nexus_list_instruments(&state, params)
+        }
+        "nexus_get_instrument" => {
+            let state = app_state.lock().unwrap();
+            commands::nexus_get_instrument(&state, params)
+        }
+        "nexus_load_instrument_by_path" => {
+            let state = app_state.lock().unwrap();
+            commands::nexus_load_instrument_by_path(&state, params)
+        }
+        "nexus_add_library_directory" => {
+            let state = app_state.lock().unwrap();
+            commands::nexus_add_library_directory(&state, params)
+        }
+        "nexus_remove_library" => {
+            let state = app_state.lock().unwrap();
+            commands::nexus_remove_library(&state, params)
+        }
+        "nexus_rescan_library" => {
+            let state = app_state.lock().unwrap();
+            commands::nexus_rescan_library(&state, params)
+        }
+        "nexus_search_instruments" => {
+            let state = app_state.lock().unwrap();
+            commands::nexus_search_instruments(&state, params)
+        }
+        "nexus_get_cover_url" => {
+            let state = app_state.lock().unwrap();
+            commands::nexus_get_cover_url(&state, params)
+        }
+        "nexus_refresh_covers" => {
+            let state = app_state.lock().unwrap();
+            commands::nexus_refresh_covers(&state)
+        }
+        _ => json!({
+            "ok": false,
+            "data": None::<Value>,
+            "error": format!("Comando desconhecido: {}", command_type)
+        }),
+    };
+    // O MutexGuard é descartado aqui, antes de enviar a resposta.
+    result
 }
 
 // ============================================================================
@@ -171,12 +247,44 @@ pub fn run() {
                                 let app_state_clone = app_state.clone();
                                 let registration = webview_for_handler.on_web_message_received(
                                     move |args| {
-                                        let data = args.web_message_as_json();
-                                        info!("WS mensagem recebida: {}", data);
-                                        let _ = webview.post_web_message_as_json(&data);
+                                        let data_str = args.web_message_as_json();
+
+                                        // Parse da mensagem recebida
+                                        let request_data: Value = match serde_json::from_str(&data_str) {
+                                            Ok(v) => v,
+                                            Err(e) => {
+                                                error!("Falha ao parsear mensagem WebView2: {}", e);
+                                                return;
+                                            }
+                                        };
+
+                                        let command_type = request_data
+                                            .get("type")
+                                            .and_then(|v| v.as_str())
+                                            .unwrap_or("");
+                                        let request_id = request_data
+                                            .get("requestId")
+                                            .and_then(|v| v.as_str())
+                                            .unwrap_or("");
+                                        let params = request_data
+                                            .get("params")
+                                            .cloned()
+                                            .unwrap_or(Value::Null);
+
+                                        info!("WS comando: {} (id={})", command_type, request_id);
+
+                                        // Executar comando (state é liberado antes do post)
+                                        let result = execute_command(&app_state_clone, command_type, params);
+
+                                        // Construir resposta compatível com o frontend
+                                        let response =
+                                            build_webview_response(request_id, command_type, result);
+                                        let response_str = response.to_string();
+                                        let _ = webview.post_web_message_as_json(&response_str);
                                     },
                                 );
-                                let _ = webview_host.retain(registration.expect("WebView2 handler registration failed"));
+                                let _ = webview_host
+                                    .retain(registration.expect("WebView2 handler registration failed"));
 
                                 let (width, height) = hwnd_client_size(hwnd);
                                 let _ = webview_host.controller().set_bounds(0, 0, width, height);
@@ -196,7 +304,7 @@ pub fn run() {
                 info!("Loop de mensagens Win32 iniciado");
                 let mut msg = MSG::default();
                 while GetMessageW(&mut msg, None, 0, 0).into() {
-                    TranslateMessage(&msg);
+                    let _ = TranslateMessage(&msg);
                     DispatchMessageW(&msg);
                 }
 
