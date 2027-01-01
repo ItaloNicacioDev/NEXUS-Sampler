@@ -1,0 +1,205 @@
+@tailwind base;
+@tailwind components;
+@tailwind utilities;
+
+@layer base {
+  :root {
+    --color-nexus-bg: 18, 18, 20;
+    --color-nexus-surface: 26, 26, 30;
+    --color-nexus-surface-hover: 34, 34, 40;
+    --color-nexus-surface-active: 42, 42, 50;
+    --color-nexus-border: 42, 42, 50;
+    --color-nexus-border-focus: 79, 156, 249;
+    --color-nexus-text: 230, 230, 235;
+    --color-nexus-text-secondary: 161, 161, 170;
+    --color-nexus-text-muted: 113, 113, 122;
+    --color-nexus-accent: 79, 156, 249;
+    --color-nexus-accent-hover: 111, 179, 248;
+    --color-nexus-accent-active: 63, 132, 224;
+    --color-nexus-success: 52, 211, 153;
+    --color-nexus-warning: 251, 191, 36;
+    --color-nexus-error: 248, 113, 113;
+    --color-nexus-info: 96, 165, 250;
+
+    --font-nexus-sans: 'Inter', system-ui, -apple-system, BlinkMacSystemFont, 'Segoe UI', Roboto, sans-serif;
+    --font-nexus-mono: ui-monospace, SFMono-Regular, Menlo, Monaco, Consolas, monospace;
+
+    --radius-nexus-sm: 0.25rem;
+    --radius-nexus-md: 0.375rem;
+    --radius-nexus-lg: 0.5rem;
+    --radius-nexus-none: 0;
+
+    --shadow-nexus-sm: 0 1px 2px 0 rgb(0 0 0 / 0.05);
+    --shadow-nexus-md: 0 4px 6px -1px rgb(0 0 0 / 0.1), 0 2px 4px -2px rgb(0 0 0 / 0.1);
+    --shadow-nexus-lg: 0 10px 15px -3px rgb(0 0 0 / 0.1), 0 4px 6px -4px rgb(0 0 0 / 0.1);
+
+    --transition-nexus-fast: 150ms cubic-bezier(0.4, 0, 0.2, 1);
+    --transition-nexus-normal: 200ms cubic-bezier(0.4, 0, 0.2, 1);
+    --transition-nexus-slow: 300ms cubic-bezier(0.4, 0, 0.2, 1);
+  }
+
+  * {
+    @apply box-border;
+  }
+
+  html {
+    @apply antialiased selection:bg-nexus-accent/30 selection:text-nexus-text;
+  }
+
+  body {
+    @apply bg-nexus-bg text-nexus-text;
+    font-family: var(--font-nexus-sans);
+    font-size: 1rem;
+    line-height: 1.5;
+    color: rgb(var(--color-nexus-text));
+    background-color: rgb(var(--color-nexus-bg));
+    margin: 0;
+    padding: 0;
+    overflow: hidden;
+  }
+
+  a {
+    @apply text-nexus-accent hover:text-nexus-accent-hover transition-colors duration-150;
+  }
+
+  input,
+  select,
+  textarea,
+  button {
+    font-family: inherit;
+  }
+
+  button {
+    @apply bg-transparent border-none outline-none cursor-pointer select-none;
+  }
+
+  ::-webkit-scrollbar {
+    width: 10px;
+    height: 10px;
+  }
+
+  ::-webkit-scrollbar-track {
+    @apply bg-nexus-surface;
+  }
+
+  ::-webkit-scrollbar-thumb {
+    @apply bg-nexus-border rounded-full;
+  }
+
+  ::-webkit-scrollbar-thumb:hover {
+    @apply bg-nexus-text-muted/50;
+  }
+}
+
+@layer components {
+  .nexus-panel {
+    @apply bg-nexus-surface border border-nexus-border rounded-lg shadow-lg;
+  }
+
+  .nexus-input {
+    @apply w-full bg-nexus-bg border border-nexus-border rounded-md px-3 py-2 text-nexus-text placeholder-nexus-text-muted focus:border-nexus-accent focus:ring-1 focus:ring-nexus-accent transition-all duration-150;
+  }
+
+  .nexus-label {
+    @apply block text-xs font-medium text-nexus-text-secondary mb-1.5 tracking-tight uppercase;
+  }
+
+  .nexus-card {
+    @apply bg-nexus-surface border border-nexus-border rounded-lg overflow-hidden transition-all duration-200 hover:border-nexus-border-focus hover:shadow-md;
+  }
+
+  .nexus-btn-base {
+    @apply inline-flex items-center justify-center rounded-md px-3 py-1.5 text-sm font-medium transition-all duration-150 focus:outline-none focus:ring-1 disabled:opacity-50 disabled:cursor-not-allowed;
+  }
+
+  .nexus-btn-primary {
+    @apply bg-nexus-accent text-nexus-text border border-nexus-accent hover:bg-nexus-accent-hover active:bg-nexus-accent-active focus:ring-nexus-accent;
+  }
+
+  .nexus-btn-secondary {
+    @apply bg-nexus-surface-hover text-nexus-text border border-nexus-border hover:bg-nexus-surface-active hover:border-nexus-border-focus focus:ring-nexus-border-focus;
+  }
+
+  .nexus-btn-ghost {
+    @apply text-nexus-text-secondary hover:text-nexus-text hover:bg-nexus-surface-hover focus:bg-nexus-surface-hover;
+  }
+
+  .nexus-scrollbar {
+    scrollbar-width: thin;
+    scrollbar-color: rgb(var(--color-nexus-border)) rgb(var(--color-nexus-surface));
+  }
+}
+
+@layer utilities {
+  .text-nexus-bg {
+    color: rgb(var(--color-nexus-bg));
+  }
+  .bg-nexus-bg {
+    background-color: rgb(var(--color-nexus-bg));
+  }
+  .text-nexus-surface {
+    color: rgb(var(--color-nexus-surface));
+  }
+  .bg-nexus-surface {
+    background-color: rgb(var(--color-nexus-surface));
+  }
+  .text-nexus-surface-hover {
+    color: rgb(var(--color-nexus-surface-hover));
+  }
+  .bg-nexus-surface-hover {
+    background-color: rgb(var(--color-nexus-surface-hover));
+  }
+  .text-nexus-border {
+    color: rgb(var(--color-nexus-border));
+  }
+  .border-nexus-border {
+    border-color: rgb(var(--color-nexus-border));
+  }
+  .text-nexus-text {
+    color: rgb(var(--color-nexus-text));
+  }
+  .text-nexus-text-secondary {
+    color: rgb(var(--color-nexus-text-secondary));
+  }
+  .text-nexus-text-muted {
+    color: rgb(var(--color-nexus-text-muted));
+  }
+  .text-nexus-accent {
+    color: rgb(var(--color-nexus-accent));
+  }
+  .bg-nexus-accent {
+    background-color: rgb(var(--color-nexus-accent));
+  }
+  .border-nexus-accent {
+    border-color: rgb(var(--color-nexus-accent));
+  }
+  .text-nexus-success {
+    color: rgb(var(--color-nexus-success));
+  }
+  .text-nexus-warning {
+    color: rgb(var(--color-nexus-warning));
+  }
+  .text-nexus-error {
+    color: rgb(var(--color-nexus-error));
+  }
+  .text-nexus-info {
+    color: rgb(var(--color-nexus-info));
+  }
+  .shadow-nexus-sm {
+    box-shadow: var(--shadow-nexus-sm);
+  }
+  .shadow-nexus-md {
+    box-shadow: var(--shadow-nexus-md);
+  }
+  .shadow-nexus-lg {
+    box-shadow: var(--shadow-nexus-lg);
+  }
+  .transition-nexus-fast {
+    transition-duration: 150ms;
+    transition-timing-function: cubic-bezier(0.4, 0, 0.2, 1);
+  }
+  .transition-nexus-normal {
+    transition-duration: 200ms;
+    transition-timing-function: cubic-bezier(0.4, 0, 0.2, 1);
+  }
+}
