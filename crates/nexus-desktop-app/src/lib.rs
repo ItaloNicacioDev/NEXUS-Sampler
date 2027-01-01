@@ -22,9 +22,6 @@ use nexus_settings::Settings;
 use rfd::FileDialog;
 use std::path::PathBuf;
 
-pub mod app_state;
-pub mod tauri_app;
-pub mod tauri_commands;
 pub mod ui;
 
 use crate::ui::navigation::{AppTab, Navigation};
