@@ -2900,12 +2900,15 @@ dependencies = [
  "atomic_float",
  "crossbeam-channel",
  "egui",
+ "log",
  "nexus-audio-engine",
  "nexus-core",
  "nexus-midi-engine",
  "nexus-sample-engine",
  "serde",
  "serde_json",
+ "windows-core 0.101.0",
+ "windows-webview",
 ]
 
 [[package]]
