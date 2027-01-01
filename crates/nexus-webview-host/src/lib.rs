@@ -50,7 +50,7 @@ pub use state::AppState;
 ///   Erro:     { "requestId": "<id>", "error": "<msg>", "type": "<comando>_error" }
 ///
 /// O frontend resolve a Promise com `rest` (tudo exceto `type` e `requestId`).
-fn build_webview_response(request_id: &str, command_type: &str, result: Value) -> Value {
+pub fn build_webview_response(request_id: &str, command_type: &str, result: Value) -> Value {
     let ok = result.get("ok").and_then(|v| v.as_bool()).unwrap_or(false);
     let data = result.get("data").cloned();
     let error = result
@@ -123,7 +123,7 @@ fn build_webview_response(request_id: &str, command_type: &str, result: Value) -
 /// O lock do AppState é segurado apenas pelo tempo estritamente necessário
 /// para acessar o estado. Operações de filesystem e leitura de instrumentos
 /// são feitas fora desse lock para evitar bloquear outros comandos.
-fn execute_command(
+pub fn execute_command(
     app_state: &Arc<Mutex<state::AppState>>,
     command_type: &str,
     params: Value,
