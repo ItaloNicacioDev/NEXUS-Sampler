@@ -5,7 +5,6 @@
 
 use crate::ui::theme::Theme;
 use egui::Ui;
-use nexus_core::{ArticulationDefinition, InstrumentDefinition};
 use nexus_instrument_engine::InstrumentEngine;
 use nexus_instrument_engine::InstrumentId;
 
