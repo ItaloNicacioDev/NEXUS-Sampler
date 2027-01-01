@@ -16,8 +16,6 @@ nexus-sample-engine = { workspace = true }
 nexus-format-readers = { workspace = true }
 nexus-midi-engine = { workspace = true }
 nexus-dsp-engine = { workspace = true }
-nexus-effects-engine = { workspace = true }
-nexus-routing-engine = { workspace = true }
 nexus-library-manager = { workspace = true }
 nexus-settings = { workspace = true }
 nexus-instrument-engine = { workspace = true }
