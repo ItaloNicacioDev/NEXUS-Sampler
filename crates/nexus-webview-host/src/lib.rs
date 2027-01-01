@@ -384,7 +384,12 @@ pub fn run() {
                     lpszClassName: class_name,
                     ..Default::default()
                 };
-                RegisterClassW(&wc);
+                let atom = RegisterClassW(&wc);
+                if atom == 0 {
+                    panic!(
+                        "Falha ao registrar classe de janela: código de erro do Windows"
+                    );
+                }
 
                 let hwnd = CreateWindowExW(
                     Default::default(),
