@@ -13,6 +13,7 @@
 
 pub mod vst3_editor;
 pub mod vst3_ffi;
+pub mod webview2_host;
 mod vst3_plugin;
 pub use vst3_plugin::StereoBus;
 
