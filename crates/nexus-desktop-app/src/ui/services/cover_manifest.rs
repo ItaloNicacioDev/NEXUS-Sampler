@@ -6,7 +6,6 @@
 use serde::{Deserialize, Serialize};
 use std::collections::HashMap;
 use std::path::PathBuf;
-use std::time::SystemTime;
 
 /// Estado de validação de uma capa.
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, Deserialize)]
