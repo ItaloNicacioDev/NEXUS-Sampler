@@ -136,6 +136,7 @@ impl SettingsTab {
 /// Estado de navegação da aba Biblioteca.
 #[derive(Debug, Clone, PartialEq, Eq, Default)]
 pub enum BibliotecaViewState {
+    #[default]
     /// Tela principal: cards de provedores de formato (Kontakt, SFZ, etc.).
     Providers,
     /// Bibliotecas de um formato específico.
@@ -1728,15 +1729,16 @@ impl DesktopApp {
         });
         ui.add_space(12.0);
 
-        match &self.biblioteca_view.state {
+        let estado = self.biblioteca_view.state.clone();
+        match estado {
             BibliotecaViewState::Providers => {
                 self.show_providers_screen(ui, &theme);
             }
             BibliotecaViewState::Libraries(format_label) => {
-                self.show_libraries_by_format_screen(ui, &theme, format_label);
+                self.show_libraries_by_format_screen(ui, &theme, &format_label);
             }
             BibliotecaViewState::Instruments(library_id) => {
-                self.show_library_instruments_screen(ui, &theme, library_id);
+                self.show_library_instruments_screen(ui, &theme, &library_id);
             }
         }
     }
@@ -1834,7 +1836,7 @@ impl DesktopApp {
                                         );
                                         ui.add_space(2.0);
                                         ui.label(
-                                            egui::RichText::new(desc)
+                                            egui::RichText::new((*desc))
                                                 .size(10.0)
                                                 .color(theme.text_secondary),
                                         );
@@ -1939,7 +1941,7 @@ impl DesktopApp {
                         .iter()
                         .find(|i| i.id == *inst_id)
                     {
-                        if format_matches(inst.format.as_str(), format_label) {
+                        if Self::format_matches(inst.format.as_str(), format_label) {
                             has_format = true;
                             break;
                         }
@@ -1956,7 +1958,7 @@ impl DesktopApp {
                             .collection
                             .instruments
                             .iter()
-                            .any(|i| i.id == *inst_id && format_matches(&i.format, format_label))
+                            .any(|i| i.id == **inst_id && Self::format_matches(&i.format, format_label))
                     })
                     .count();
                 let formats: Vec<String> = lib
@@ -2255,14 +2257,12 @@ impl DesktopApp {
                         let card_width = ui.available_width().clamp(240.0, 400.0);
                         let card_height = 80.0;
 
-                        let selected_inst_id = self
-                            .biblioteca_view
-                            .selected_instrument_id
-                            .as_ref();
+                        let selected_inst_id =
+                            self.biblioteca_view.selected_instrument_id.clone();
 
                         for inst in &lib_instruments {
                             let is_selected =
-                                selected_inst_id.as_ref() == Some(&inst.id);
+                                selected_inst_id.as_deref() == Some(inst.id.as_str());
 
                             let frame_response = egui::Frame::none()
                                 .fill(if is_selected {
