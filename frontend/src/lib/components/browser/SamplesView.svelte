@@ -1,7 +1,14 @@
 <script lang="ts">
   import LibraryCard from '../library/LibraryCard.svelte';
-  import { instrumentState, loadLibraries } from '../../stores/instrumentStore.ts';
-  import { loadLibraryDetail } from '../../stores/libraryStore.ts';
+  import { instrumentState } from '../../stores/instrumentStore.ts';
+  import LoadingIndicator from '../design-system/LoadingIndicator.svelte';
+  import EmptyState from '../design-system/EmptyState.svelte';
+
+  interface Props {
+    onLibrarySelect?: (lib: import('../../services/libraryService').LibraryInfo) => void;
+  }
+
+  let { onLibrarySelect }: Props = $props();
 
   let libraries = $derived(
     instrumentState.libraries.filter((l) =>
@@ -12,8 +19,10 @@
   );
   let loading = $derived(instrumentState.libraryLoading);
 
-  async function handleLibraryDblclick(libId: string) {
-    await loadLibraryDetail(libId);
+  async function handleLibraryDblclick(lib: import('../../services/libraryService').LibraryInfo) {
+    if (onLibrarySelect) {
+      onLibrarySelect(lib);
+    }
   }
 
   let emptyIcon = $derived(`<svg class="mx-auto h-12 w-12 opacity-30" fill="none" viewBox="0 0 24 24" stroke="currentColor"><path strokeLinecap="round" strokeLinejoin="round" strokeWidth="2" d="M4 7v10c0 2.21 3.582 4 8 4s8-1.79 8-4V7M4 7c0 2.21 3.582 4 8 4s8-1.79 8-4M4 7c0-2.21 3.582-4 8-4s8 1.79 8-4m0 5c0 2.21-3.582 4-8 4s-8-1.79-8-4" /></svg>`);
@@ -44,7 +53,7 @@
         >
           {#each libraries as lib}
             <div role="gridcell">
-              <LibraryCard {lib} onDblclick={() => handleLibraryDblclick(lib.id)} />
+              <LibraryCard {lib} onDblclick={() => handleLibraryDblclick(lib)} />
             </div>
           {/each}
         </div>
@@ -52,11 +61,6 @@
     {/if}
   </div>
 </div>
-
-<script>
-  import { LoadingIndicator } from '../design-system/LoadingIndicator.svelte';
-  import { EmptyState } from '../design-system/EmptyState.svelte';
-</script>
 
 <style>
   .provider-view {

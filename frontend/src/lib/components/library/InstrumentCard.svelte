@@ -1,6 +1,4 @@
 <script lang="ts">
-  import { StatusIndicator } from '../design-system/StatusIndicator.svelte';
-
   interface Props {
     instrument: import('../../services/libraryService').InstrumentInfo;
     onDblclick?: (id: string) => void;

@@ -5,6 +5,7 @@
   import ContentArea from './lib/components/layout/ContentArea.svelte';
   import LibraryBrowser from './lib/components/library/LibraryBrowser.svelte';
   import LibraryDetail from './lib/components/library/LibraryDetail.svelte';
+  import Browser from './lib/components/browser/Browser.svelte';
   import {
     initLibraryService,
     loadLibraries,
@@ -74,7 +75,7 @@
   <div class="flex-1 flex overflow-hidden">
     <Sidebar active={active} onNavigate={onNavigate} />
     {#if active === 'library'}
-      {#if libraryState.activeInstrument}
+      {#if libraryState.selectedLibrary}
         <LibraryDetail
           library={libraryState.activeInstrument as any}
           instruments={[]}
@@ -90,6 +91,10 @@
           onInstrumentLoad={handleInstrumentLoad}
         />
       {/if}
+    {:else if active === 'browser'}
+      <Browser
+        onInstrumentLoad={handleInstrumentLoad}
+      />
     {:else}
       <ContentArea active={active} />
     {/if}

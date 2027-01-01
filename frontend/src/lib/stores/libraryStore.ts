@@ -11,7 +11,6 @@ import {
   initInstrumentService,
   getInstrumentService,
   loadLibraries as loadLibrariesAction,
-  loadInstrument as loadInstrumentAction,
   unloadInstrument,
   getActiveInstrument,
   getActiveDefinition,
@@ -126,10 +125,6 @@ export async function loadLibraryDetail(id: string) {
   return lib;
 }
 
-export async function loadInstrument(path: string) {
-  await loadInstrumentAction(path);
-}
-
 export async function unloadActiveInstrument() {
   await unloadInstrument();
 }
@@ -164,4 +159,10 @@ export async function refreshCovers() {
   const svc = getLibraryService();
   await svc.refreshCovers();
   await loadLibraries();
+}
+
+// Re-exportar loadInstrument do instrumentStore para conveniência
+export async function loadInstrument(path: string) {
+  const svc = getInstrumentService();
+  return svc.loadInstrumentByPath(path);
 }
