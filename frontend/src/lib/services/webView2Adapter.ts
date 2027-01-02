@@ -1,13 +1,25 @@
 // ============================================================================
 // webView2Adapter — Adaptador LibraryService para VST3 (WebView2)
 // ============================================================================
+//
 // Comunica com o engine Rust hospedado no plugin VST3 via WebView2
 // postMessage (JS -> Rust) e evento 'message' (Rust -> JS).
-// Zero IPC na thread de áudio: comandos discretos via postMessage,
-// parâmetros via atomics (gerenciados pelo lado Rust).
+// Zero IPC na thread de áudio: comandos discretos via postMessage.
+//
+// Protocolo respeitado exatamente conforme o dispatcher Rust
+// (crates/nexus-webview-host/src/lib.rs):
+//
+//   Requisição JS:   { "type": "<comando>", "requestId": "<id>", "params": <args> }
+//   Resposta ok:     { "requestId": "<id>", "<chave_dados>: <valor> }
+//   Resposta erro:   { "requestId": "<id>", "error": "<msg>", "type": "<comando>_error" }
+//
+// A camada de transporte (postMessage + associação requestId/Promise/timeout)
+// é centralizada em src/services/nexusBridge.ts.
+// ============================================================================
 
-import type { LibraryInfo, InstrumentInfo, LibraryFilters } from './libraryService';
+import type { LibraryInfo, InstrumentInfo } from './libraryService';
 import { LibraryServiceError } from './libraryService';
+import { nexusBridge, type NexusResponse } from '../services/nexusBridge';
 
 type InstrumentDefRaw = {
   name: string;
@@ -58,213 +70,102 @@ type InstrumentDefRaw = {
 };
 
 // --------------------------------------------------------------------------
-// Tipos de mensagem
-// --------------------------------------------------------------------------
-
-type WebViewMessage = {
-  type: string;
-  requestId?: string;
-  [key: string]: unknown;
-};
-
-type PendingRequest = {
-  resolve: (value: unknown) => void;
-  reject: (error: Error) => void;
-};
-
-// --------------------------------------------------------------------------
 // Implementação
 // --------------------------------------------------------------------------
 
 export class WebView2LibraryServiceAdapter {
-  private pendingRequests = new Map<string, PendingRequest>();
   private loading = false;
   private error: string | null = null;
-  private requestCounter = 0;
-
-  private nextRequestId(): string {
-    this.requestCounter += 1;
-    return `req_${Date.now()}_${this.requestCounter}`;
-  }
-
-  private post(type: string, payload: Record<string, unknown> = {}) {
-    if (!window.chrome || !window.chrome.webview) {
-      throw new LibraryServiceError(
-        'WebView2 não disponível. O frontend deve estar rodando dentro de um editor VST3.'
-      );
-    }
-    window.chrome.webview.postMessage(JSON.stringify({ type, ...payload }));
-  }
-
-  private handleMessage(event: MessageEvent) {
-    let data: WebViewMessage;
-    try {
-      data = typeof event.data === 'string' ? JSON.parse(event.data) : event.data;
-    } catch {
-      return; // ignora mensagens inválidas
-    }
-
-    const { type, requestId, ...rest } = data;
-
-    // Resposta a uma requisição pendente
-    if (requestId && this.pendingRequests.has(requestId)) {
-      const pending = this.pendingRequests.get(requestId)!;
-      this.pendingRequests.delete(requestId);
-
-      if (type.endsWith('_error') || data.error) {
-        pending.reject(new Error((data.error as string) || 'Erro desconhecido'));
-      } else {
-        pending.resolve(rest);
-      }
-      return;
-    }
-
-    // Eventos não solicitados (telemetria, etc.) podem ser tratados aqui
-    // no futuro sem quebrar o request/response.
-  }
 
   private async request<T = unknown>(
-    type: string,
-    payload: Record<string, unknown> = {}
+    command: string,
+    payload: Record<string, unknown> = {},
   ): Promise<T> {
-    return new Promise((resolve, reject) => {
-      const requestId = this.nextRequestId();
-      this.pendingRequests.set(requestId, { resolve: resolve as (v: unknown) => void, reject });
-      this.post(type, { requestId, ...payload });
-    });
-  }
-
-  constructor() {
-    if (window.chrome && window.chrome.webview) {
-      window.chrome.webview.addEventListener('message', (e) => this.handleMessage(e));
+    this.loading = true;
+    this.error = null;
+    try {
+      const response = await nexusBridge.send<Record<string, unknown>>(command, payload, {
+        timeout: 30000,
+      });
+      if (!response.success) {
+        throw new Error(response.error ?? `Falha no comando '${command}'`);
+      }
+      return response.data as T;
+    } catch (e) {
+      this.error = e instanceof Error ? e.message : 'Erro desconhecido';
+      throw new LibraryServiceError(this.error);
+    } finally {
+      this.loading = false;
     }
   }
 
   async listLibraries(): Promise<LibraryInfo[]> {
-    this.loading = true;
-    this.error = null;
-    try {
-      const result = await request<{ libraries: LibraryInfo[] }>('nexus_list_libraries');
-      return result.libraries ?? [];
-    } catch (e) {
-      this.error = e instanceof Error ? e.message : 'Erro ao listar bibliotecas';
-      throw new LibraryServiceError(this.error);
-    } finally {
-      this.loading = false;
-    }
+    const result = await this.request<{ libraries: LibraryInfo[] }>('nexus_list_libraries');
+    return result.libraries ?? [];
   }
 
   async getLibrary(id: string): Promise<LibraryInfo | null> {
-    try {
-      const result = await request<{ library: LibraryInfo | null }>('nexus_get_library', { id });
-      return result.library ?? null;
-    } catch (e) {
-      this.error = e instanceof Error ? e.message : 'Erro ao obter biblioteca';
-      throw new LibraryServiceError(this.error);
-    }
+    const result = await this.request<{ library: LibraryInfo | null }>('nexus_get_library', {
+      id,
+    });
+    return result.library ?? null;
   }
 
   async listInstruments(libraryId: string): Promise<InstrumentInfo[]> {
-    try {
-      const result = await request<{ instruments: InstrumentInfo[] }>(
-        'nexus_list_instruments',
-        { libraryId }
-      );
-      return result.instruments ?? [];
-    } catch (e) {
-      this.error = e instanceof Error ? e.message : 'Erro ao listar instrumentos';
-      throw new LibraryServiceError(this.error);
-    }
+    const result = await this.request<{ instruments: InstrumentInfo[] }>(
+      'nexus_list_instruments',
+      { library_id: libraryId },
+    );
+    return result.instruments ?? [];
   }
 
   async getInstrument(id: string): Promise<InstrumentInfo | null> {
-    try {
-      const result = await request<{ instrument: InstrumentInfo | null }>(
-        'nexus_get_instrument',
-        { id }
-      );
-      return result.instrument ?? null;
-    } catch (e) {
-      this.error = e instanceof Error ? e.message : 'Erro ao obter instrumento';
-      throw new LibraryServiceError(this.error);
-    }
+    const result = await this.request<{ instrument: InstrumentInfo | null }>('nexus_get_instrument', {
+      id,
+    });
+    return result.instrument ?? null;
   }
 
+  /** Carrega um instrumento pelo caminho do arquivo. Retorna a definition real. */
   async loadInstrumentByPath(path: string): Promise<InstrumentDefRaw> {
-    this.loading = true;
-    this.error = null;
-    try {
-      const result = await request<{ definition: InstrumentDefRaw }>(
-        'nexus_load_instrument_by_path',
-        { path }
-      );
-      return result.definition;
-    } catch (e) {
-      this.error = e instanceof Error ? e.message : 'Falha ao carregar instrumento';
-      throw new LibraryServiceError(this.error);
-    } finally {
-      this.loading = false;
-    }
+    return this.request<{ definition: InstrumentDefRaw }>('nexus_load_instrument_by_path', {
+      path,
+    }).then((r) => r.definition);
   }
 
   async addLibraryDirectory(path: string): Promise<void> {
-    try {
-      await request<void>('nexus_add_library_directory', { path });
-    } catch (e) {
-      this.error = e instanceof Error ? e.message : 'Erro ao adicionar biblioteca';
-      throw new LibraryServiceError(this.error);
-    }
+    await this.request<void>('nexus_add_library_directory', { path });
   }
 
   async removeLibrary(id: string): Promise<void> {
-    try {
-      await request<void>('nexus_remove_library', { id });
-    } catch (e) {
-      this.error = e instanceof Error ? e.message : 'Erro ao remover biblioteca';
-      throw new LibraryServiceError(this.error);
-    }
+    await this.request<void>('nexus_remove_library', { id });
   }
 
   async rescanLibrary(id: string): Promise<void> {
-    try {
-      await request<void>('nexus_rescan_library', { id });
-    } catch (e) {
-      this.error = e instanceof Error ? e.message : 'Erro ao reescanear biblioteca';
-      throw new LibraryServiceError(this.error);
-    }
+    await this.request<void>('nexus_rescan_library', { id });
   }
 
   async searchInstruments(query: string): Promise<InstrumentInfo[]> {
-    try {
-      const result = await request<{ instruments: InstrumentInfo[] }>(
-        'nexus_search_instruments',
-        { query }
-      );
-      return result.instruments ?? [];
-    } catch (e) {
-      this.error = e instanceof Error ? e.message : 'Erro na pesquisa';
-      throw new LibraryServiceError(this.error);
-    }
+    const result = await this.request<{ instruments: InstrumentInfo[] }>('nexus_search_instruments', {
+      query,
+    });
+    return result.instruments ?? [];
   }
 
   async getCoverUrl(libraryId: string): Promise<string | null> {
     try {
-      const result = await request<{ coverUrl: string | null }>('nexus_get_cover_url', {
-        libraryId,
+      const result = await this.request<{ coverUrl: string | null }>('nexus_get_cover_url', {
+        library_id: libraryId,
       });
       return result.coverUrl ?? null;
     } catch {
+      // Capa ausente não é erro crítico
       return null;
     }
   }
 
   async refreshCovers(): Promise<void> {
-    try {
-      await request<void>('nexus_refresh_covers');
-    } catch (e) {
-      this.error = e instanceof Error ? e.message : 'Erro ao atualizar capas';
-      throw new LibraryServiceError(this.error);
-    }
+    await this.request<void>('nexus_refresh_covers');
   }
 
   isLoading(): boolean {
@@ -274,8 +175,27 @@ export class WebView2LibraryServiceAdapter {
   getError(): string | null {
     return this.error;
   }
+
+  /** Estado do transporte WebView2 (útil para depuração de ambiente VST3). */
+  getTransport(): 'webview2' | 'none' {
+    return nexusBridge.getTransport() === 'webview2' ? 'webview2' : 'none';
+  }
+
+  /** Escuta eventos não solicitados do backend (ex.: telemetria). */
+  onEvent(type: string, listener: (data: unknown) => void): void {
+    nexusBridge.on(type, listener);
+  }
+
+  offEvent(type: string, listener: (data: unknown) => void): void {
+    nexusBridge.off(type, listener);
+  }
 }
 
 export function createWebView2LibraryService() {
   return new WebView2LibraryServiceAdapter();
+}
+
+// Verifica se o ambiente WebView2 está disponível antes de criar o adaptador.
+export function isWebView2Environment(): boolean {
+  return typeof window !== 'undefined' && !!window.chrome?.webview && nexusBridge.isConnected();
 }
