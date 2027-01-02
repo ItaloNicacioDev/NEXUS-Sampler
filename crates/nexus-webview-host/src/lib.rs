@@ -498,14 +498,10 @@ pub fn run() {
                                     info!("Navegando para http://nexus.local/index.html");
                                     let _ = webview_host.webview().navigate("http://nexus.local/index.html");
 
-                                    // Teste diagnóstico: navegar para HTML simples para verificar se WebView2 renderiza
-                                    let test_webview = webview_host.webview().clone();
-                                    let _ = test_webview.execute_script(
-                                        "document.readyState; document.body ? document.body.innerHTML.substring(0, 300) : 'no body'; document.querySelector('#app') ? document.querySelector('#app').innerHTML.substring(0, 300) : 'no #app';",
-                                        |result| {
-                                            info!("JS diag result: {:?}", result);
-                                        },
-                                    );
+                                    // Teste diagnóstico: HTML simples para verificar se WebView2 renderiza
+                                    let test_html = "<!DOCTYPE html><html><body><h1>Teste WebView2</h1><p>Se você vê esta página, o WebView2 está funcionando.</p><div id=\"test-div\">Conteúdo do teste</div></body></html>";
+                                    let _ = webview_host.webview().navigate_to_string(test_html);
+                                    info!("HTML de teste carregado via navigate_to_string");
                                 } else {
                                     error!("Pasta de build não encontrada: {:?}", build_dir);
                                     let _ = webview_host.webview().navigate_to_string(
