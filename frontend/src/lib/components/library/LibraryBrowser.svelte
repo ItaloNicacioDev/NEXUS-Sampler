@@ -7,7 +7,7 @@
   import LoadingIndicator from '../design-system/LoadingIndicator.svelte';
   import EmptyState from '../design-system/EmptyState.svelte';
   import ErrorState from '../design-system/ErrorState.svelte';
-  import { libraryState, setFilters, getFilteredLibraries, getLibraryService } from '../../stores/libraryStore.ts';
+  import { libraryState, setFilters, getFilteredLibraries, getLibraryService, refreshCovers, removeLibrary } from '../../stores/libraryStore.ts';
   import type { LibraryInfo, InstrumentInfo } from '../../services/libraryService.ts';
 
   interface Props {
@@ -60,6 +60,11 @@
     setFilters({ sort: value as any, sortDir: 'asc' });
   }
 
+  async function handleRemoveLibrary(id: string): Promise<void> {
+    await removeLibrary(id);
+    libraryState.selectedLibrary = null;
+  }
+
   let emptyIcon = $derived(`<svg class="mx-auto h-12 w-12 opacity-30" fill="none" viewBox="0 0 24 24" stroke="currentColor"><path strokeLinecap="round" strokeLinejoin="round" strokeWidth="2" d="M4 7v10c0 2.21 3.582 4 8 4s8-1.79 8-4V7M4 7c0 2.21 3.582 4 8 4s8-1.79 8-4M4 7c0-2.21 3.582-4 8-4s8 1.79 8 4m0 5c0 2.21-3.582 4-8 4s-8-1.79-8-4" /></svg>`);
 </script>
 
@@ -84,14 +89,14 @@
 
     <div class="flex items-center gap-3">
       {#if selectedLibrary}
-        <Button variant="secondary" size="sm" onclick={() => {}}>
+        <Button variant="secondary" size="sm" onclick={refreshCovers}>
           Atualizar capas
         </Button>
-        <Button variant="danger" size="sm" onclick={() => {}}>
+        <Button variant="danger" size="sm" onclick={() => handleRemoveLibrary(selectedLibrary.id)}>
           Remover biblioteca
         </Button>
       {:else}
-        <Button variant="secondary" size="sm" onclick={() => {}}>
+        <Button variant="secondary" size="sm" onclick={refreshCovers}>
           Atualizar capas
         </Button>
         <Button variant="primary" size="sm" onclick={onAddLibrary}>
