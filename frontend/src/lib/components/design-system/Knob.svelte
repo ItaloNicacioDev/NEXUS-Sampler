@@ -76,10 +76,6 @@
   let arcEndX = $derived.by(() => radius + trackInner * Math.sin(pointerAngle * degToRad));
   let arcEndY = $derived.by(() => radius - trackInner * Math.cos(pointerAngle * degToRad));
 
-  function formatAngle(deg: number): string {
-    return `${Math.round(deg * 100) / 100}`;
-  }
-
   // ------------------------------------------------------------------
   // Interação (arrasto vertical, como knobs de hardware)
   // ------------------------------------------------------------------
