@@ -452,6 +452,12 @@ pub fn run() {
                                     build_dir.exists()
                                 );
 
+                                info!(
+                                    "Build directory: {:?} (exists: {})",
+                                    build_dir,
+                                    build_dir.exists()
+                                );
+
                                 if build_dir.exists() {
                                     // Ler o index.html para diagnóstico
                                     let index_path = build_dir.join("index.html");
@@ -466,24 +472,12 @@ pub fn run() {
                                                     "index.html lido com sucesso: {} bytes",
                                                     html_content.len()
                                                 );
-                                                // Injetar diagnóstico de JavaScript no HTML
-                                                let diagnostic_html = format!(
-                                                    "<!DOCTYPE html><html lang=\"pt-BR\"><head><meta charset=\"utf-8\"><meta name=\"viewport\" content=\"width=device-width, initial-scale=1.0\"><title>NEXUS Sampler</title></head><body><div id=\"app\"></div><script>{}</script></body></html>",
-                                                    html_content
-                                                );
-                                                // Tentar navegar para o HTML injetado
-                                                let _ = webview_host
-                                                    .webview()
-                                                    .navigate_to_string(&diagnostic_html);
-                                                info!("HTML injetado via navigate_to_string");
+                                                info!("Conteúdo do index.html: {}", html_content);
                                             }
                                             Err(e) => {
                                                 error!(
                                                     "Falha ao ler index.html: {}",
                                                     e
-                                                );
-                                                let _ = webview_host.webview().navigate_to_string(
-                                                    "<html><body><h1>NEXUS Sampler</h1><p>Erro ao ler index.html.</p></body></html>"
                                                 );
                                             }
                                         }
@@ -492,10 +486,31 @@ pub fn run() {
                                             "index.html não encontrado em: {:?}",
                                             index_path
                                         );
-                                        let _ = webview_host.webview().navigate_to_string(
-                                            "<html><body><h1>NEXUS Sampler</h1><p>Frontend não compilado. Execute npm run build no frontend/.</p></body></html>"
-                                        );
                                     }
+
+                                    // Mapear host virtual para pasta do build
+                                    let _ = webview_host.webview().set_virtual_host_name_to_folder_mapping(
+                                        "nexus.local",
+                                        build_dir.to_string_lossy().as_ref(),
+                                        windows_webview::HostResourceAccessKind::Allow,
+                                    );
+
+                                    info!("Navegando para http://nexus.local/index.html");
+                                    let _ = webview_host.webview().navigate("http://nexus.local/index.html");
+
+                                    // Teste diagnóstico: navegar para HTML simples para verificar se WebView2 renderiza
+                                    let test_webview = webview_host.webview().clone();
+                                    let _ = test_webview.execute_script(
+                                        "document.readyState; document.body ? document.body.innerHTML.substring(0, 300) : 'no body'; document.querySelector('#app') ? document.querySelector('#app').innerHTML.substring(0, 300) : 'no #app';",
+                                        |result| {
+                                            info!("JS diag result: {:?}", result);
+                                        },
+                                    );
+                                } else {
+                                    error!("Pasta de build não encontrada: {:?}", build_dir);
+                                    let _ = webview_host.webview().navigate_to_string(
+                                        "<html><body><h1>NEXUS Sampler</h1><p>Frontend não compilado. Execute npm run build no frontend/.</p></body></html>"
+                                    );
                                 }
 
                                 let webview = webview_host.webview().clone();
