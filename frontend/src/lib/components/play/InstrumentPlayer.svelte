@@ -1,11 +1,6 @@
 <script lang="ts">
   import { instrumentState } from '../stores/instrumentStore.ts';
-  import {
-    loadInstrument,
-    unloadActiveInstrument,
-    getActiveInstrument,
-    getActiveDefinition,
-  } from '../stores/libraryStore.ts';
+  import { loadInstrument, unloadActiveInstrument } from '../stores/libraryStore.ts';
   import Knob from '../design-system/Knob.svelte';
   import ArticulationPanel from '../design-system/ArticulationPanel.svelte';
   import EffectsPanel from '../design-system/EffectsPanel.svelte';
@@ -13,6 +8,12 @@
   import LoadingIndicator from '../design-system/LoadingIndicator.svelte';
   import EmptyState from '../design-system/EmptyState.svelte';
   import ErrorState from '../design-system/ErrorState.svelte';
+
+  interface Props {
+    onOpenLibrary?: () => void;
+  }
+
+  let { onOpenLibrary }: Props = $props();
 
   type ParamSpec = {
     id: string;
@@ -246,7 +247,7 @@
         icon={emptyIcon}
       />
       <div class="mt-6 flex gap-2">
-        <Button variant="secondary" onclick={() => {}}>Abrir Biblioteca</Button>
+        <Button variant="secondary" onclick={onOpenLibrary}>Abrir Biblioteca</Button>
       </div>
     </div>
   {:else}
