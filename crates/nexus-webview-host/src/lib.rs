@@ -481,12 +481,19 @@ pub fn run() {
                                     info!("Navegando para http://nexus.local/index.html");
                                     let _ = webview_host.webview().navigate("http://nexus.local/index.html");
 
-                                    // Executar diagnóstico de JavaScript após navegação
+                                    // Teste diagnóstico: navegar para HTML simples para verificar se WebView2 renderiza HTML estático
+                                    let test_webview = webview_host.webview().clone();
+                                    let _ = test_webview.navigate_to_string(
+                                        "<html><body><h1>Teste WebView2</h1><div id=\"test-div\">Conteúdo do teste</div></body></html>"
+                                    );
+                                    info!("HTML de teste carregado via navigate_to_string");
+
+                                    // Executar diagnóstico de JavaScript no HTML de teste
                                     let diag_webview = webview_host.webview().clone();
                                     let _ = diag_webview.execute_script(
-                                        "document.body ? document.body.innerHTML.substring(0, 300) : 'no body'; document.querySelector('#app') ? document.querySelector('#app').innerHTML.substring(0, 300) : 'no #app';",
+                                        "document.body ? document.body.innerHTML.substring(0, 300) : 'no body'; document.querySelector('#test-div') ? document.querySelector('#test-div').innerHTML.substring(0, 300) : 'no #test-div';",
                                         |result| {
-                                            info!("JS diag result: {:?}", result);
+                                            info!("JS diag result (test HTML): {:?}", result);
                                         },
                                     );
                                 } else {
