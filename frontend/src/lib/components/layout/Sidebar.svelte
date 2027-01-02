@@ -15,8 +15,6 @@
     { label: 'Play', value: 'play', icon: '▶' },
     { label: 'Biblioteca', value: 'library', icon: '📚' },
     { label: 'Browser', value: 'browser', icon: '🔍' },
-    { label: 'Favoritos', value: 'favorites', icon: '★' },
-    { label: 'Recentes', value: 'recents', icon: '↻' },
     { label: 'Configurações', value: 'settings', icon: '⚙' },
   ];
 </script>
