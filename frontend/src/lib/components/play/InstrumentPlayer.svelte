@@ -276,8 +276,12 @@
 
       <div class="flex items-center gap-3">
         <span class="player-state text-xs font-medium px-2 py-1 rounded border"
-          class:bg-nexus-success/10 class:text-nexus-success class:border-nexus-success/20
-          class:bg-nexus-error/10 class:text-nexus-error class:border-nexus-error/20={loadState.status === 'failed'}>
+          class:bg-nexus-success/10={loadState.status === 'loaded'}
+          class:text-nexus-success={loadState.status === 'loaded'}
+          class:border-nexus-success/20={loadState.status === 'loaded'}
+          class:bg-nexus-error/10={loadState.status === 'failed'}
+          class:text-nexus-error={loadState.status === 'failed'}
+          class:border-nexus-error/20={loadState.status === 'failed'}>
           {loadState.status === 'loaded' ? 'Carregado' : loadState.status === 'loading' ? 'Carregando…' : 'Inativo'}
         </span>
         {#if loadState.status === 'loaded'}
