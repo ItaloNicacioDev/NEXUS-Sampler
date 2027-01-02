@@ -61,17 +61,10 @@
 
   let blackKeyPositions = $derived.by(() => {
     const positions: { note: number; left: number }[] = [];
-    const whiteByPitch = new Map<number, number>();
-    whiteKeys.forEach((k) => whiteByPitch.set(k.pitch, k.left));
     const pitchToNote = (pitch: number) => {
       const found = whiteKeys.find((k) => k.pitch === pitch);
       return found ? found.note : null;
     };
-    BLACK_PITCHES.forEach((pitch) => {
-      // Sustenido fica entre a nota branca de pitch e a próxima branca acima.
-      const below = [0, 2, 5, 7, 9].includes(pitch) ? pitch : null;
-    });
-    // Simples e robusto: posição relativa à tecla branca imediatamente abaixo.
     BLACK_PITCHES.forEach((pitch) => {
       const basePitches: Record<number, number> = { 1: 0, 3: 2, 6: 5, 8: 7, 10: 9 };
       const base = basePitches[pitch];
@@ -121,7 +114,6 @@
   }
 
   function onKeyMouseDown(e: MouseEvent, note: number): void {
-    e.preventDefault();
     press(note);
   }
 
@@ -170,7 +162,9 @@
         aria-label={noteName(bk.note)}
         tabindex={disabled ? undefined : 0}
         class:pressed={pressed.has(bk.note)}
-        style:background-color={noteColors[bk.note]}
+        style:background-color={
+          pressed.has(bk.note) && noteColors[bk.note] ? noteColors[bk.note] : undefined
+        }
         onmousedown={(e) => onKeyMouseDown(e, bk.note)}
         onmouseup={(e) => onKeyMouseUp(e, bk.note)}
         onkeydown={(e) => onKeyKeyDown(e, bk.note)}
@@ -196,7 +190,9 @@
         aria-label={noteName(wk.note)}
         tabindex={disabled ? undefined : 0}
         class:pressed={pressed.has(wk.note)}
-        style:background-color={pressed.has(wk.note) ? (noteColors[wk.note] || '') : ''}
+        style:background-color={
+          pressed.has(wk.note) && noteColors[wk.note] ? noteColors[wk.note] : undefined
+        }
         onmousedown={(e) => onKeyMouseDown(e, wk.note)}
         onmouseup={(e) => onKeyMouseUp(e, wk.note)}
         onkeydown={(e) => onKeyKeyDown(e, wk.note)}
