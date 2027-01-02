@@ -2,37 +2,24 @@
   import { onMount } from 'svelte';
   import Header from './lib/components/layout/Header.svelte';
   import Sidebar from './lib/components/layout/Sidebar.svelte';
-  import ContentArea from './lib/components/layout/ContentArea.svelte';
+  import InstrumentPlayer from './lib/components/play/InstrumentPlayer.svelte';
   import LibraryBrowser from './lib/components/library/LibraryBrowser.svelte';
-  import LibraryDetail from './lib/components/library/LibraryDetail.svelte';
   import Browser from './lib/components/browser/Browser.svelte';
-  import {
-    initLibraryService,
-    loadLibraries,
-    loadInstrument,
-    libraryState,
-  } from './lib/stores/libraryStore.ts';
+  import Settings from './lib/components/settings/Settings.svelte';
+  import MidiKeyboard from './lib/components/design-system/MidiKeyboard.svelte';
+  import { initLibraryService, loadLibraries } from './lib/stores/libraryStore.ts';
   import { createTauriLibraryService } from './lib/services/tauriAdapter.ts';
   import { createWebView2LibraryService } from './lib/services/webView2Adapter.ts';
 
-  let active = 'play';
+  let active = $state('play');
 
   function onNavigate(section: string) {
     active = section;
   }
 
-  async function handleLibraryDblclick(libraryId: string) {
-    // Duplo clique em biblioteca → abrir detalhe
-    const lib = libraryState.libraries.find((l) => l.id === libraryId);
-    if (lib) {
-      libraryState.selectedLibrary = lib;
-    }
-    await loadLibraries();
-  }
-
-  async function handleInstrumentLoad(instrumentId: string) {
-    // Duplo clique em instrumento → carregar pela engine real
-    await loadInstrument(instrumentId);
+  async function handleInstrumentLoad(pathOrId: string) {
+    // Duplo clique em instrumento → carregamento real pela engine Rust
+    await loadInstrument(pathOrId);
     active = 'play';
   }
 
@@ -64,7 +51,7 @@
       // Não usar memoryAdapter em produção. Apresentar erro explícito.
       console.error(
         'Nenhum adaptador real disponível (Tauri ou WebView2). ' +
-        'O frontend requer Standalone (Tauri) ou VST3 (WebView2) para funcionar.'
+        'O frontend requer Standalone (Tauri) ou VST3 (WebView2) para funcionar.',
       );
       return;
     }
@@ -74,36 +61,55 @@
   });
 </script>
 
-<main class="nexus-app h-screen w-screen flex flex-col overflow-hidden">
+<div class="app-shell h-screen w-screen flex flex-col overflow-hidden bg-nexus-bg">
+  <div class="skip-link">
+    <a href="#main-content" class="sr-only focus:not-sr-only focus:absolute focus:top-4 focus:left-4 focus:z-50 focus:px-4 focus:py-2 focus:bg-nexus-accent focus:text-nexus-bg focus:rounded">
+      Pular para o conteúdo principal
+    </a>
+  </div>
+
   <Header active={active} onNavigate={onNavigate} />
-  <div class="flex-1 flex overflow-hidden">
+
+  <div id="shell-body" class="flex-1 flex overflow-hidden">
     <Sidebar active={active} onNavigate={onNavigate} />
-    {#if active === 'library'}
-      {#if libraryState.selectedLibrary}
-        <LibraryDetail
-          library={libraryState.selectedLibrary}
-          instruments={[]}
-          onInstrumentLoad={handleInstrumentLoad}
-          onBack={() => { libraryState.selectedLibrary = null; }}
-          loading={libraryState.loadState.status === 'loading'}
-          error={libraryState.loadState.error}
-        />
-      {:else}
+
+    <main id="main-content" class="content flex-1 min-w-0 overflow-hidden bg-nexus-bg">
+      {#if active === 'play'}
+        <InstrumentPlayer onOpenLibrary={() => (active = 'library')} />
+      {:else if active === 'library'}
         <LibraryBrowser
-          onLibraryDblclick={handleLibraryDblclick}
+          onLibraryDblclick={() => {}}
           onAddLibrary={handleAddLibrary}
           onInstrumentLoad={handleInstrumentLoad}
         />
+      {:else if active === 'browser'}
+        <Browser onInstrumentLoad={handleInstrumentLoad} />
+      {:else if active === 'settings'}
+        <Settings />
+      {:else}
+        <div class="flex flex-col items-center justify-center h-full text-nexus-text-secondary">
+          <p>Seção {active}</p>
+        </div>
       {/if}
-    {:else if active === 'browser'}
-      <Browser
-        onInstrumentLoad={handleInstrumentLoad}
-      />
-    {:else}
-      <ContentArea active={active} />
-    {/if}
+    </main>
   </div>
-</main>
+
+  <!-- Teclado MIDI — rodapé fixo, largura total (layout da especificação) -->
+  <div class="midi-bar shrink-0 border-t border-nexus-border bg-nexus-surface flex items-center gap-4 px-4 h-[130px] flex-shrink-0">
+    <div class="flex items-center gap-2 text-xs text-nexus-text-muted font-mono">
+      <span class="w-8 text-center">MIDI</span>
+      <span class="w-16 text-center">Omni</span>
+    </div>
+    <MidiKeyboard
+      from={36}
+      to={72}
+      whiteKeyWidth={14}
+      height={108}
+      velocity={100}
+      ariaLabel="Teclado MIDI — notas C2 a C6"
+    />
+  </div>
+</div>
 
 <style lang="postcss">
   @tailwind base;
@@ -111,10 +117,15 @@
   @tailwind utilities;
 
   @layer base {
-    .nexus-app {
-      @apply bg-nexus-bg text-nexus-text;
+    .app-shell {
       font-family: 'Inter', system-ui, -apple-system, sans-serif;
       -webkit-font-smoothing: antialiased;
+    }
+    .content {
+      height: 100%;
+    }
+    .midi-bar {
+      height: 130px;
     }
   }
 </style>
