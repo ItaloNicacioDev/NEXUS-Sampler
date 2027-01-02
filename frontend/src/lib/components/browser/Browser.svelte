@@ -7,6 +7,7 @@
   import EastWestView from './EastWestView.svelte';
   import DecentSamplerView from './DecentSamplerView.svelte';
   import LibraryInstrumentsView from './LibraryInstrumentsView.svelte';
+  import InstrumentCard from '../library/InstrumentCard.svelte';
   import {
     instrumentState,
     selectBrowserProvider,
@@ -14,23 +15,48 @@
     isBrowserProvider,
     loadInstrument,
   } from '../../stores/instrumentStore.ts';
-  import type { LibraryInfo } from '../../services/libraryService';
+  import type { LibraryInfo, InstrumentInfo } from '../../services/libraryService';
+  import { getLibraryService } from '../../stores/libraryStore.ts';
   import LoadingIndicator from '../design-system/LoadingIndicator.svelte';
   import Button from '../design-system/Button.svelte';
   import ErrorState from '../design-system/ErrorState.svelte';
+  import SearchField from '../design-system/SearchField.svelte';
 
   let browserProvider = $derived(instrumentState.browserProvider);
   let browserSelectedLibrary = $derived(instrumentState.browserSelectedLibrary);
   let loading = $derived(instrumentState.browserLoading);
   let error = $derived(instrumentState.browserError);
 
+  let searchQuery = $state('');
+  let searchResults = $state<InstrumentInfo[]>([]);
+  let searchLoading = $state(false);
+
   function selectProvider(provider: 'samples' | 'sfz' | 'kontakt' | 'eastwest' | 'decent_sampler') {
     selectBrowserProvider(provider);
     selectBrowserLibrary(null);
+    searchQuery = '';
+    searchResults = [];
   }
 
   function selectLibrary(lib: LibraryInfo) {
     selectBrowserLibrary(lib);
+    searchQuery = '';
+    searchResults = [];
+  }
+
+  async function handleSearch(value: string): Promise<void> {
+    searchQuery = value;
+    searchResults = [];
+    if (!value) return;
+    searchLoading = true;
+    try {
+      const results = await getLibraryService().searchInstruments(value);
+      searchResults = results;
+    } catch (e) {
+      searchResults = [];
+    } finally {
+      searchLoading = false;
+    }
   }
 
   function getProviderLabel(provider: string): string {
@@ -93,6 +119,11 @@
       </div>
 
       <div class="flex items-center gap-3">
+        <SearchField
+          placeholder="Buscar instrumentos…"
+          value={searchQuery}
+          onInput={handleSearch}
+        />
         {#if loading}
           <LoadingIndicator size="sm" message="Carregando…" />
         {/if}
