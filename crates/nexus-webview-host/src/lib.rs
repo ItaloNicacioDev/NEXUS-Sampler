@@ -434,7 +434,6 @@ pub fn run() {
                                 let manifest_dir =
                                     std::env::var("CARGO_MANIFEST_DIR").unwrap_or_default();
                                 let manifest_path = std::path::Path::new(&manifest_dir);
-                                // crates/nexus-webview-host -> crates -> workspace root
                                 let workspace_root = manifest_path
                                     .parent()
                                     .and_then(|p| p.parent())
@@ -446,26 +445,10 @@ pub fn run() {
                                     build_dir.exists()
                                 );
 
-                                info!(
-                                    "Build directory: {:?} (exists: {})",
-                                    build_dir,
-                                    build_dir.exists()
-                                );
-
-                                info!(
-                                    "Build directory: {:?} (exists: {})",
-                                    build_dir,
-                                    build_dir.exists()
-                                );
-
                                 if build_dir.exists() {
                                     // Ler o index.html para diagnóstico
                                     let index_path = build_dir.join("index.html");
                                     if index_path.exists() {
-                                        info!(
-                                            "index.html encontrado em: {:?}",
-                                            index_path
-                                        );
                                         match std::fs::read_to_string(&index_path) {
                                             Ok(html_content) => {
                                                 info!(
@@ -498,10 +481,14 @@ pub fn run() {
                                     info!("Navegando para http://nexus.local/index.html");
                                     let _ = webview_host.webview().navigate("http://nexus.local/index.html");
 
-                                    // Teste diagnóstico: HTML simples para verificar se WebView2 renderiza
-                                    let test_html = "<!DOCTYPE html><html><body><h1>Teste WebView2</h1><p>Se você vê esta página, o WebView2 está funcionando.</p><div id=\"test-div\">Conteúdo do teste</div></body></html>";
-                                    let _ = webview_host.webview().navigate_to_string(test_html);
-                                    info!("HTML de teste carregado via navigate_to_string");
+                                    // Executar diagnóstico de JavaScript após navegação
+                                    let diag_webview = webview_host.webview().clone();
+                                    let _ = diag_webview.execute_script(
+                                        "document.body ? document.body.innerHTML.substring(0, 300) : 'no body'; document.querySelector('#app') ? document.querySelector('#app').innerHTML.substring(0, 300) : 'no #app';",
+                                        |result| {
+                                            info!("JS diag result: {:?}", result);
+                                        },
+                                    );
                                 } else {
                                     error!("Pasta de build não encontrada: {:?}", build_dir);
                                     let _ = webview_host.webview().navigate_to_string(
