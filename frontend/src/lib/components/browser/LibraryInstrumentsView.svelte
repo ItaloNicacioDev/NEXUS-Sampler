@@ -18,7 +18,6 @@
 
   let { library, onBack, onInstrumentLoad }: Props = $props();
 
-  let instruments = $derived(instrumentState.libraries); // placeholder, will be replaced
   let loading = $derived(false);
   let error = $derived(instrumentState.browserError);
 
