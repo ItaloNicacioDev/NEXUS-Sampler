@@ -328,13 +328,19 @@
         />
       </div>
 
-      <!-- Efeitos -->
+      <!-- Efeitos (módulos suportados pelo engine: crates/nexus-effects-engine) -->
       <EffectsPanel
         effects={[
           { id: 'eq', name: 'Equalizador' },
           { id: 'compressor', name: 'Compressor' },
+          { id: 'limiter', name: 'Limitador' },
           { id: 'reverb', name: 'Reverberação' },
           { id: 'delay', name: 'Delay' },
+          { id: 'chorus', name: 'Chorus' },
+          { id: 'flanger', name: 'Flanger' },
+          { id: 'phaser', name: 'Phaser' },
+          { id: 'distortion', name: 'Distorção' },
+          { id: 'saturation', name: 'Saturação' },
         ]}
         ccMappings={definition.cc_mappings}
         disabled={false}
