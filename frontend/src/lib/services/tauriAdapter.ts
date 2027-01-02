@@ -1,13 +1,20 @@
 // ============================================================================
 // tauriAdapter — Adaptador LibraryService para Standalone (Tauri 2)
 // ============================================================================
+//
 // Usa Tauri `invoke` para chamar comandos Rust no backend.
 // Zero IPC na thread de áudio: todos os comandos são discretos (carregar
 // instrumento, listar bibliotecas, capas, configurações).
+//
+// A camada de transporte (invoke + associação requestId/Promise/timeout)
+// é centralizada em src/services/nexusBridge.ts; este adaptador apenas
+// traduz a interface LibraryService para os comandos Tauri registrados em
+// crates/nexus-tauri-app/src/main.rs.
+// ============================================================================
 
-import type { LibraryInfo, InstrumentInfo, LibraryFilters } from './libraryService';
+import type { LibraryInfo, InstrumentInfo } from './libraryService';
 import { LibraryServiceError } from './libraryService';
-import { invoke } from '@tauri-apps/api/core';
+import { nexusBridge } from '../services/nexusBridge';
 
 type InstrumentDefRaw = {
   name: string;
@@ -65,113 +72,92 @@ export class TauriLibraryServiceAdapter {
   private loading = false;
   private error: string | null = null;
 
-  async listLibraries(): Promise<LibraryInfo[]> {
+  private async request<T = unknown>(
+    command: string,
+    payload: Record<string, unknown> = {},
+  ): Promise<T> {
     this.loading = true;
     this.error = null;
     try {
-      const libs = await invoke<LibraryInfo[]>('nexus_list_libraries');
-      return libs;
+      const response = await nexusBridge.send<Record<string, unknown>>(command, payload, {
+        timeout: 30000,
+      });
+      if (!response.success) {
+        throw new Error(response.error ?? `Falha no comando '${command}'`);
+      }
+      return response.data as T;
     } catch (e) {
-      this.error = e instanceof Error ? e.message : 'Erro ao listar bibliotecas';
+      this.error = e instanceof Error ? e.message : 'Erro desconhecido';
       throw new LibraryServiceError(this.error);
     } finally {
       this.loading = false;
     }
   }
 
+  async listLibraries(): Promise<LibraryInfo[]> {
+    const result = await this.request<{ libraries: LibraryInfo[] }>('nexus_list_libraries');
+    return result.libraries ?? [];
+  }
+
   async getLibrary(id: string): Promise<LibraryInfo | null> {
-    try {
-      return await invoke<LibraryInfo | null>('nexus_get_library', { id });
-    } catch (e) {
-      this.error = e instanceof Error ? e.message : 'Erro ao obter biblioteca';
-      throw new LibraryServiceError(this.error);
-    }
+    const result = await this.request<{ library: LibraryInfo | null }>('nexus_get_library', { id });
+    return result.library ?? null;
   }
 
   async listInstruments(libraryId: string): Promise<InstrumentInfo[]> {
-    try {
-      return await invoke<InstrumentInfo[]>('nexus_list_instruments', { libraryId });
-    } catch (e) {
-      this.error = e instanceof Error ? e.message : 'Erro ao listar instrumentos';
-      throw new LibraryServiceError(this.error);
-    }
+    const result = await this.request<{ instruments: InstrumentInfo[] }>('nexus_list_instruments', {
+      library_id: libraryId,
+    });
+    return result.instruments ?? [];
   }
 
   async getInstrument(id: string): Promise<InstrumentInfo | null> {
-    try {
-      return await invoke<InstrumentInfo | null>('nexus_get_instrument', { id });
-    } catch (e) {
-      this.error = e instanceof Error ? e.message : 'Erro ao obter instrumento';
-      throw new LibraryServiceError(this.error);
-    }
+    const result = await this.request<{ instrument: InstrumentInfo | null }>('nexus_get_instrument', {
+      id,
+    });
+    return result.instrument ?? null;
   }
 
   /** Carrega um instrumento pelo caminho do arquivo. Retorna a definition real. */
   async loadInstrumentByPath(path: string): Promise<InstrumentDefRaw> {
-    this.loading = true;
-    this.error = null;
-    try {
-      return await invoke<InstrumentDefRaw>('nexus_load_instrument_by_path', { path });
-    } catch (e) {
-      this.error = e instanceof Error ? e.message : 'Falha ao carregar instrumento';
-      throw new LibraryServiceError(this.error);
-    } finally {
-      this.loading = false;
-    }
+    return this.request<{ definition: InstrumentDefRaw }>('nexus_load_instrument_by_path', {
+      path,
+    }).then((r) => r.definition);
   }
 
   async addLibraryDirectory(path: string): Promise<void> {
-    try {
-      await invoke<void>('nexus_add_library_directory', { path });
-    } catch (e) {
-      this.error = e instanceof Error ? e.message : 'Erro ao adicionar biblioteca';
-      throw new LibraryServiceError(this.error);
-    }
+    await this.request<void>('nexus_add_library_directory', { path });
   }
 
   async removeLibrary(id: string): Promise<void> {
-    try {
-      await invoke<void>('nexus_remove_library', { id });
-    } catch (e) {
-      this.error = e instanceof Error ? e.message : 'Erro ao remover biblioteca';
-      throw new LibraryServiceError(this.error);
-    }
+    await this.request<void>('nexus_remove_library', { id });
   }
 
   async rescanLibrary(id: string): Promise<void> {
-    try {
-      await invoke<void>('nexus_rescan_library', { id });
-    } catch (e) {
-      this.error = e instanceof Error ? e.message : 'Erro ao reescanear biblioteca';
-      throw new LibraryServiceError(this.error);
-    }
+    await this.request<void>('nexus_rescan_library', { id });
   }
 
   async searchInstruments(query: string): Promise<InstrumentInfo[]> {
-    try {
-      return await invoke<InstrumentInfo[]>('nexus_search_instruments', { query });
-    } catch (e) {
-      this.error = e instanceof Error ? e.message : 'Erro na pesquisa';
-      throw new LibraryServiceError(this.error);
-    }
+    const result = await this.request<{ instruments: InstrumentInfo[] }>('nexus_search_instruments', {
+      query,
+    });
+    return result.instruments ?? [];
   }
 
   async getCoverUrl(libraryId: string): Promise<string | null> {
     try {
-      return await invoke<string | null>('nexus_get_cover_url', { libraryId });
-    } catch (e) {
+      const result = await this.request<{ coverUrl: string | null }>('nexus_get_cover_url', {
+        library_id: libraryId,
+      });
+      return result.coverUrl ?? null;
+    } catch {
       // Capa ausente não é erro crítico
       return null;
     }
   }
 
   async refreshCovers(): Promise<void> {
-    try {
-      await invoke<void>('nexus_refresh_covers');
-    } catch (e) {
-      this.error = e instanceof Error ? e.message : 'Erro ao atualizar capas';
-      throw new LibraryServiceError(this.error);
-    }
+    await this.request<void>('nexus_refresh_covers');
   }
 
   isLoading(): boolean {
@@ -181,8 +167,17 @@ export class TauriLibraryServiceAdapter {
   getError(): string | null {
     return this.error;
   }
+
+  /** Estado do transporte Tauri. */
+  getTransport(): 'tauri' | 'none' {
+    return nexusBridge.getTransport() === 'tauri' ? 'tauri' : 'none';
+  }
 }
 
 export function createTauriLibraryService() {
   return new TauriLibraryServiceAdapter();
+}
+
+export function isTauriEnvironment(): boolean {
+  return typeof window !== 'undefined' && !!(window as any).__TAURI__ && nexusBridge.isConnected();
 }
