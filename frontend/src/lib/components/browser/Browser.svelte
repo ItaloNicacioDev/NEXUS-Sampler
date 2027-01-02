@@ -183,7 +183,31 @@
 
       <!-- Content Area -->
       <div class="flex-1 overflow-y-auto nexus-scrollbar p-6 bg-nexus-bg">
-        {#if browserSelectedLibrary}
+        {#if searchQuery}
+          <div class="flex flex-col gap-3">
+            <div class="flex justify-between items-center mb-2">
+              <h2 class="text-lg font-semibold text-nexus-text">Resultados da busca</h2>
+              <span class="text-xs text-nexus-text-muted">{searchResults.length} encontrado(s)</span>
+            </div>
+            {#if searchLoading}
+              <div class="flex flex-col items-center justify-center h-64">
+                <LoadingIndicator size="lg" message="Buscando instrumentos…" />
+              </div>
+            {:else if searchResults.length === 0}
+              <div class="flex flex-col items-center justify-center h-64 text-nexus-text-muted">
+                <p>Nenhum instrumento encontrado para “{searchQuery}”.</p>
+              </div>
+            {:else}
+              <div class="grid grid-cols-1 sm:grid-cols-2 lg:grid-cols-3 xl:grid-cols-4 gap-4" role="grid" aria-label="Resultados da busca">
+                {#each searchResults as inst}
+                  <div role="gridcell">
+                    <InstrumentCard {inst} onDblclick={() => handleInstrumentLoad(inst.filePath)} />
+                  </div>
+                {/each}
+              </div>
+            {/if}
+          </div>
+        {:else if browserSelectedLibrary}
           <LibraryInstrumentsView
             library={browserSelectedLibrary}
             onBack={() => selectBrowserLibrary(null)}
