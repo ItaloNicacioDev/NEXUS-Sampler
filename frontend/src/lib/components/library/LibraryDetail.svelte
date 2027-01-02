@@ -5,6 +5,7 @@
   import LoadingIndicator from '../design-system/LoadingIndicator.svelte';
   import EmptyState from '../design-system/EmptyState.svelte';
   import ErrorState from '../design-system/ErrorState.svelte';
+  import { refreshCovers, removeLibrary } from '../../stores/libraryStore.ts';
 
   interface Props {
     library: import('../../services/libraryService.ts').LibraryInfo;
@@ -28,6 +29,11 @@
     onInstrumentLoad(instId);
   }
 
+  async function handleRemoveLibrary(id: string): Promise<void> {
+    await removeLibrary(id);
+    onBack();
+  }
+
   let emptyIcon = $derived(`<svg class="mx-auto h-12 w-12 opacity-30" fill="none" viewBox="0 0 24 24" stroke="currentColor"><path strokeLinecap="round" strokeLinejoin="round" strokeWidth="2" d="M9 12h6m-6 4h6m2 5H7a2 2 0 01-2-2V5a2 2 0 012-2h5.586a1 1 0 01.707.293l5.414 5.414a1 1 0 01.293.707V19a2 2 0 01-2 2z" /></svg>`);
 </script>
 
@@ -42,10 +48,10 @@
     </div>
 
     <div class="flex items-center gap-3">
-      <Button variant="secondary" size="sm" onclick={() => {}}>
+      <Button variant="secondary" size="sm" onclick={refreshCovers}>
         Atualizar capas
       </Button>
-      <Button variant="danger" size="sm" onclick={() => {}}>
+      <Button variant="danger" size="sm" onclick={() => handleRemoveLibrary(library.id)}>
         Remover biblioteca
       </Button>
     </div>
